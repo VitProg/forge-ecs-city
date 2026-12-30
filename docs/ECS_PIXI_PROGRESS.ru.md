@@ -76,3 +76,7 @@ Utility AI остаётся на приоритете -100. Вместо одн�
 2026-12-30: начата реализация в отдельных ветках, вынесены определения City и разделён pipeline; параллельно готовятся movement, spatial и Pixi 2D.
 
 Файлы City: src/features/**, src/simulation/city-simulation.ts, docs/ECS_PIXI_PROGRESS.ru.md, docs/ECS_PIXI_TASKS.ru.md. Пакеты библиотеки: packages/movement/**, packages/spatial/**, packages/pixi/** и workspace lockfile.
+
+## Уточнение границ репозиториев
+
+Чистые Pixi-модели и утилиты без ECS разрабатываются в отдельных репозиториях. Текущий packages/pixi является прямым ECS-мостом и остаётся в ForgeECS; чистые фабрики моделей в него не добавляем. Отдельный репозиторий моделей создадим на MODEL-01 после выбора имени.
