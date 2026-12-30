@@ -81,7 +81,9 @@ export function createFixedCityMap(
   const loopPositions = Array.from({ length: stopCount }, (_, index) => ({
     id: `stop-${index + 1}`,
     name: `Stop ${index + 1}`,
-    distance: extent * 0.37 + (loopLength * index) / stopCount,
+    // Keep the platform on a full curb segment before the next clockwise crossing.
+    distance:
+      (4 + Math.round((extent * 0.37 + (loopLength * index) / stopCount - 4) / 8) * 8) % loopLength,
   }));
   const routeLayout = [loopPositions[0]!, ...loopPositions.slice(1).reverse()];
   for (let index = 0; index < routeLayout.length; index++) {
@@ -644,10 +646,16 @@ function sizedPreviousJunction(
   citySize: number,
 ): { xIndex: number; yIndex: number; side: 'west' | 'south' | 'east' | 'north' } {
   const d = ((distanceOnLoop % (extent * 8)) + extent * 8) % (extent * 8);
-  if (d < extent * 2) return { xIndex: 0, yIndex: 0, side: 'east' };
-  if (d < extent * 4) return { xIndex: citySize, yIndex: 0, side: 'north' };
-  if (d < extent * 6) return { xIndex: citySize, yIndex: citySize, side: 'west' };
-  return { xIndex: 0, yIndex: citySize, side: 'south' };
+  if (d < extent * 2) {
+    return { xIndex: Math.floor(d / 8), yIndex: 0, side: 'east' };
+  }
+  if (d < extent * 4) {
+    return { xIndex: citySize, yIndex: Math.floor((d - extent * 2) / 8), side: 'north' };
+  }
+  if (d < extent * 6) {
+    return { xIndex: citySize - Math.floor((d - extent * 4) / 8), yIndex: citySize, side: 'west' };
+  }
+  return { xIndex: 0, yIndex: citySize - Math.floor((d - extent * 6) / 8), side: 'south' };
 }
 
 /** Builds actual road-aligned polyline points between consecutive stops. */

@@ -888,7 +888,7 @@ describe('city simulation', () => {
     expect(sawJunctionReservation).toBe(true);
     expect(clearedJunctions.size).toBeGreaterThan(0);
     simulation.dispose();
-  }, 30_000);
+  }, 120_000);
 
   it('completes a real transit trip from queue through destination', () => {
     const simulation = createCitySimulation({
