@@ -273,7 +273,7 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   fixedStepSeconds: 1 / 30,
   residentWalkSpeed: 1.5,
   busSpeed: 5,
-  stopDwellSeconds: 0.5,
+  stopDwellSeconds: 1.25,
   carCount: 15,
   stopCount: 6,
   citySize: 4,
