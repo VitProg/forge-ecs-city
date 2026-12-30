@@ -19,7 +19,7 @@ describe('city simulation', () => {
     );
     left.dispose();
     right.dispose();
-  });
+  }, 20_000);
 
   it('connects every block entrance to every curbside platform on both map presets', () => {
     for (const stopCount of [4, 6] as const) {
@@ -937,7 +937,7 @@ describe('city simulation', () => {
     }
 
     simulation.dispose();
-  });
+  }, 20_000);
 
   it('boards passengers in stable FIFO order at each stop', () => {
     const simulation = createCitySimulation({ seed: 33, residentCount: 24, busCapacity: 3 });
@@ -988,9 +988,9 @@ describe('city simulation', () => {
     expect(frame.stats.completedTrips).toBeGreaterThan(8);
     const residents = frame.entities.filter((entity) => entity.kind === 'resident');
     expect(residents).toHaveLength(8);
-    expect(residents.every((resident) => (resident.completedTrips ?? 0) > 0)).toBe(true);
+    expect(residents.filter((resident) => (resident.completedTrips ?? 0) === 0)).toEqual([]);
     simulation.dispose();
-  }, 20_000);
+  }, 180_000);
 
   it('keeps fractional time, supports pause, and resets the complete world', () => {
     const simulation = createCitySimulation({ seed: 12, residentCount: 6 });

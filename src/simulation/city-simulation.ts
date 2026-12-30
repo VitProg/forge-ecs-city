@@ -71,6 +71,7 @@ const CROSSWALK_SCAN_DISTANCE = 8.5;
 const TRAFFIC_LANE_MATCH_TOLERANCE = 0.85;
 const TRAFFIC_MERGE_APPROACH_TOLERANCE = 1.5;
 const TRAFFIC_BODY_GAP = 0.55;
+const TRAFFIC_RECOVERY_BODY_GAP = 0.05;
 const ResidentTag = tag();
 const TravelUtility = component(() => ({ walkScore: 0, busScore: 0 }));
 const NodeData = component(() => ({ key: '', kind: 'sidewalk' as string }));
@@ -2222,7 +2223,10 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
     if (!edge) {
       return false;
     }
-    clearanceDistance = getJunctionStopLineDistance(map, edge.from, 'car');
+    clearanceDistance =
+      getJunctionStopLineDistance(map, edge.from, 'car') -
+      CROSSWALK_STOP_MARGIN +
+      TRAFFIC_RECOVERY_BODY_GAP;
     const length = getRoadEdgeLength(map, edge, context.nodesById);
     if (length < clearanceDistance + CAR_HALF_LENGTH) {
       return false;
@@ -2242,7 +2246,10 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
       return true;
     }
     const route = getCachedBusRoutePoints(context, map, data.routeIndex);
-    clearanceDistance = getJunctionStopLineDistance(map, approach.nodeId, 'bus');
+    clearanceDistance =
+      getJunctionStopLineDistance(map, approach.nodeId, 'bus') -
+      CROSSWALK_STOP_MARGIN +
+      TRAFFIC_RECOVERY_BODY_GAP;
     const exitDistance = approach.routeDistance + clearanceDistance;
     if (getPolylineLength(route) < exitDistance) {
       return false;
@@ -2271,7 +2278,10 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
     if (
       lateral <= TRAFFIC_LANE_MATCH_TOLERANCE &&
       along > -clearanceDistance - otherHalfLength &&
-      along + STOP_LINE_EPSILON < halfLength + otherHalfLength + TRAFFIC_BODY_GAP
+      along + STOP_LINE_EPSILON <
+        halfLength +
+          otherHalfLength +
+          (context.waitWatchdog.isRecovering(id) ? TRAFFIC_RECOVERY_BODY_GAP : TRAFFIC_BODY_GAP)
     ) {
       return false;
     }
@@ -3063,7 +3073,7 @@ function constrainMoveForTrafficLeader(
       leaderHalfLength,
       TRAFFIC_LANE_MATCH_TOLERANCE,
       TRAFFIC_MERGE_APPROACH_TOLERANCE,
-      TRAFFIC_BODY_GAP,
+      context.waitWatchdog.isRecovering(follower.id) ? TRAFFIC_RECOVERY_BODY_GAP : TRAFFIC_BODY_GAP,
     );
   }
 
