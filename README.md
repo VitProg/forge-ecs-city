@@ -2,7 +2,9 @@
 
 ForgeECS City is an interactive 3D transit simulation built with the published ForgeECS packages, PixiJS, and PixiJS 3D. A deterministic city map connects homes, workplaces, parks, sidewalks, crossings, bus stops, and roads. Residents choose between walking and riding the bus, wait in FIFO lines, board within vehicle capacity, and walk to their destinations after alighting.
 
-The map has a 4 × 4 block layout with varied housing and downtown buildings, two park spaces, a road grid, cars, marked pedestrian crossings, and a loop bus route. The first-trip preset uses 4 stops, 2 buses, 16 residents, and 15 cars. The busy-city preset uses 6 stops, 3 buses, 200 residents, and 50 cars. Custom controls support seed, resident, bus, car, and stop counts.
+The procedural map supports 4 × 4, 6 × 6, and 8 × 8 block layouts. It includes housing and downtown buildings, parks, a road grid, marked pedestrian crossings, and a loop bus route. Seeded layouts merge neighboring cells into 2 × 1 and 2 × 2 parks while removing their connector roads and walk edges. The park counts by footprint are 4 × 4 → 2 / 1 / 0, 6 × 6 → 4 / 2 / 1, and 8 × 8 → 6 / 4 / 2 for 1 × 1 / 2 × 1 / 2 × 2 blocks. Park paths and tree groups scale with their footprint, with two benches in every park. Sidewalks stay connected across straight road seams and closed outer L corners, breaking only at actual road approaches. Streetlights sit beyond the sidewalk edge and point toward the road, clear of stops and crossings. The first-trip preset uses a 4 × 4 map, 4 stops, 2 buses, 16 residents, and 15 cars. The busy-city preset uses a 6 × 6 map, 6 stops, 3 buses, 200 residents, and 50 cars. Custom controls support map size, seed, resident, bus, car, and stop counts. Four and six stops are supported at each map size.
+
+Cars use five deterministic pastel paint colors. Residents use stable dark clothing colors and a small seed-based width variation. Initial residents are distributed across sidewalks, stop queues, buses, and building interiors. Home and work visits use a simulation-time indoor dwell, after which residents return at a safe entrance; park visitors remain visible. Nearby pedestrians take deterministic sidesteps within the sidewalk corridor when space is available and wait when no collision-free position is available. Queue overflow remains on the sidewalk. The inspector is hidden until a visible resident, bus, car, or stop is clicked in the scene. For stops it shows the waiting line and buses at or approaching the platform, with their current headings. It shows available route information for moving entities, with a cyan path overlay for the selected actual path. CityPulse and WorldInfo appear below the scene. WorldInfo separates live ECS entity count from total and visible 3D mesh counts, and shows road segment, walk graph node, physical block, and stop counts. It does not show estimated drawcalls or triangles. The scene displays render FPS measured against wall-clock time, including while the simulation is paused.
 
 Junctions have no traffic lights. Cars and buses use right-hand priority, left turns give way to oncoming straight traffic, and vehicles yield to pedestrians at crossings. Pedestrians pause at the curb while they wait for a safe gap.
 
@@ -10,9 +12,9 @@ Junctions have no traffic lights. Cars and buses use right-hand priority, left t
 
 - Pause or resume the simulation, advance one fixed step, or reset the current preset.
 - Choose simulation speed at 0.25×, 1×, 2×, or 4×.
-- Drag to orbit, Shift-drag to pan, and pinch or scroll to zoom.
+- Drag to orbit, Shift-drag to pan, and pinch or scroll to zoom. Pan translates the camera and target together in the camera screen plane without changing the orbit angles.
 - Use **Fit city** for the full map or **Street view** for the street-level composition.
-- Select a resident or bus to inspect its state, travel mode, destination, route progress, queue order, and occupancy. Select a stop to inspect its platform and waiting line.
+- Click a resident, bus, car, or stop in the scene to inspect it. Close the inspector or reset to clear selection. Stop cards show waiting counts.
 
 ## Development
 

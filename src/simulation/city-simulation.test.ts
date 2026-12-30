@@ -188,6 +188,402 @@ describe('city simulation', () => {
     simulation.dispose();
   }, 20_000);
 
+  it('keeps the bus on its right lane through the turn and alongside each curbside stop', () => {
+    const simulation = createCitySimulation({
+      seed: 230,
+      residentCount: 1,
+      busCount: 1,
+      carCount: 0,
+      stopCount: 4,
+    });
+    const bus = simulation.readFrame().entities.find((entity) => entity.kind === 'bus');
+    const firstStop = simulation.map.stops[0];
+    const secondStop = simulation.map.stops[1];
+
+    expect(bus).toBeDefined();
+    expect(firstStop).toBeDefined();
+    expect(secondStop).toBeDefined();
+    if (!bus || !firstStop || !secondStop) {
+      simulation.dispose();
+      return;
+    }
+
+    simulation.selectEntity('bus', bus.id);
+    const initialFrame = simulation.readFrame();
+    expect(bus.current.x).toBeCloseTo(firstStop.position.x, 3);
+    expect(bus.current.z).toBeCloseTo(firstStop.position.y - 0.56, 2);
+    expect(initialFrame.selectedDebug?.remainingPoints[0]?.y).toBeCloseTo(
+      firstStop.position.y - 0.56,
+      2,
+    );
+
+    let atSecondStop = false;
+    for (let tick = 0; tick < 600; tick++) {
+      simulation.step();
+      const currentBus = simulation.readFrame().entities.find((entity) => entity.kind === 'bus');
+      if (currentBus?.routeIndex === 1 && currentBus.state === 'at-stop') {
+        atSecondStop = true;
+        expect(currentBus.current.x).toBeCloseTo(secondStop.position.x - 0.56, 2);
+        expect(currentBus.current.z).toBeCloseTo(secondStop.position.y, 2);
+        break;
+      }
+    }
+
+    expect(atSecondStop).toBe(true);
+    simulation.dispose();
+  }, 20_000);
+
+  it('keeps cars on the right side for all four directed road headings', () => {
+    const simulation = createCitySimulation({
+      seed: 230,
+      residentCount: 1,
+      busCount: 0,
+      carCount: 64,
+      stopCount: 4,
+    });
+    const seenDirections = new Set<string>();
+
+    for (const car of simulation.readFrame().entities.filter((entity) => entity.kind === 'car')) {
+      const edge = simulation.map.edges.find((candidate) => candidate.id === car.roadEdgeId);
+      const from = simulation.map.nodes.find((node) => node.id === edge?.from);
+      const to = simulation.map.nodes.find((node) => node.id === edge?.to);
+      expect(edge).toBeDefined();
+      expect(from).toBeDefined();
+      expect(to).toBeDefined();
+      if (!from || !to) {
+        continue;
+      }
+
+      const dx = to.position.x - from.position.x;
+      const dy = to.position.y - from.position.y;
+      const direction =
+        Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : dy > 0 ? 'north' : 'south';
+      const rightX = -dy;
+      const rightZ = dx;
+      const displacementX = car.current.x - from.position.x;
+      const displacementZ = car.current.z - from.position.y;
+      const signedSide = rightX * displacementX + rightZ * displacementZ;
+      expect(signedSide).toBeGreaterThan(0);
+
+      // The renderer maps city +y to world +z, and local +x is vehicle forward.
+      // With world up +y, forward × up is the physical right vector.
+      const forwardWorld = { x: dx, y: 0, z: dy };
+      const worldUp = { x: 0, y: 1, z: 0 };
+      const physicalRight = {
+        x: forwardWorld.y * worldUp.z - forwardWorld.z * worldUp.y,
+        z: forwardWorld.x * worldUp.y - forwardWorld.y * worldUp.x,
+      };
+      expect(rightX).toBeCloseTo(physicalRight.x, 6);
+      expect(rightZ).toBeCloseTo(physicalRight.z, 6);
+      seenDirections.add(direction);
+    }
+
+    expect(seenDirections).toEqual(new Set(['east', 'north', 'south', 'west']));
+    simulation.dispose();
+  });
+
+  it('keeps same-lane car followers at a safe gap behind buses', () => {
+    const simulation = createCitySimulation({
+      seed: 230,
+      residentCount: 1,
+      busCount: 2,
+      busCapacity: 2,
+      carCount: 40,
+      stopCount: 4,
+    });
+    const busHalfLength = 1.1;
+    const carHalfLength = 0.8;
+    const requiredCenterGap = busHalfLength + carHalfLength + 0.55;
+    let carsFollowingBus = 0;
+    let minimumSameLaneGap = Number.POSITIVE_INFINITY;
+
+    for (let tick = 0; tick < 400; tick++) {
+      simulation.step();
+      const vehicles = simulation
+        .readFrame()
+        .entities.filter((entity) => entity.kind === 'bus' || entity.kind === 'car');
+      const bus = vehicles.find((entity) => entity.kind === 'bus');
+      const carCandidates = vehicles.filter((entity) => entity.kind === 'car');
+      if (!bus) {
+        continue;
+      }
+
+      const busDirection = {
+        x: Math.cos(bus.current.rotationY),
+        y: -Math.sin(bus.current.rotationY),
+      };
+
+      for (const car of carCandidates) {
+        const carDirection = {
+          x: Math.cos(car.current.rotationY),
+          y: -Math.sin(car.current.rotationY),
+        };
+        const directionDot = busDirection.x * carDirection.x + busDirection.y * carDirection.y;
+        if (directionDot < 0.8) {
+          continue;
+        }
+
+        const delta = {
+          x: car.current.x - bus.current.x,
+          y: car.current.z - bus.current.z,
+        };
+        const busToCar = delta.x * busDirection.x + delta.y * busDirection.y;
+        const lateralDistance = Math.abs(delta.x * busDirection.y - delta.y * busDirection.x);
+        if (lateralDistance > 0.85 || Math.abs(busToCar) > 8 || Math.abs(busToCar) < 0.01) {
+          continue;
+        }
+
+        minimumSameLaneGap = Math.min(minimumSameLaneGap, Math.abs(busToCar));
+        if (busToCar < 0) {
+          carsFollowingBus++;
+        }
+      }
+    }
+
+    expect(carsFollowingBus).toBeGreaterThan(0);
+    expect(minimumSameLaneGap).toBeGreaterThanOrEqual(requiredCenterGap - 0.01);
+    simulation.dispose();
+  }, 20_000);
+
+  it('rebuilds the selected city size on reset from four through eight blocks', () => {
+    const simulation = createCitySimulation({
+      seed: 23,
+      residentCount: 1,
+      busCount: 0,
+      carCount: 0,
+      stopCount: 4,
+      citySize: 4,
+    });
+    const mapFour = simulation.map;
+    expect(mapFour.citySize).toBe(4);
+
+    simulation.reset({ citySize: 6 });
+    const mapSix = simulation.map;
+    expect(mapSix.citySize).toBe(6);
+    expect(mapSix).not.toBe(mapFour);
+    expect(mapSix.bounds.maxX).toBeGreaterThan(mapFour.bounds.maxX);
+
+    simulation.reset({ citySize: 8 });
+    const mapEight = simulation.map;
+    expect(mapEight.citySize).toBe(8);
+    expect(mapEight).not.toBe(mapSix);
+    expect(mapEight.bounds.maxX).toBeGreaterThan(mapSix.bounds.maxX);
+    simulation.dispose();
+  });
+
+  it('starts residents across sidewalk, stop, bus, and building states with live ECS counts', () => {
+    const simulation = createCitySimulation({
+      seed: 230,
+      residentCount: 16,
+      busCount: 2,
+      busCapacity: 18,
+      carCount: 0,
+      stopCount: 4,
+    });
+    const frame = simulation.readFrame();
+    const residents = frame.entities.filter((entity) => entity.kind === 'resident');
+    const countForStage = (stage: string) =>
+      residents.filter((resident) => resident.stage === stage).length;
+
+    expect(residents).toHaveLength(16);
+    expect(countForStage('walking-to-destination')).toBeGreaterThan(0);
+    expect(countForStage('waiting')).toBeGreaterThan(0);
+    expect(countForStage('riding')).toBeGreaterThan(0);
+    expect(countForStage('inside-building')).toBeGreaterThan(0);
+    expect(
+      residents
+        .filter((resident) => resident.stage === 'inside-building')
+        .every((resident) => resident.visible === false),
+    ).toBe(true);
+    expect(frame.stats.waitingResidents).toBe(countForStage('waiting'));
+    expect(frame.stats.onboardResidents).toBe(countForStage('riding'));
+    expect(frame.stats.ecsEntities).toBe(
+      simulation.map.nodes.length + frame.stats.residents + frame.stats.buses + frame.stats.cars,
+    );
+    simulation.dispose();
+  });
+
+  it('keeps walkers making forward progress without crowd oscillation', () => {
+    const simulation = createCitySimulation({
+      seed: 236,
+      residentCount: 16,
+      busCount: 0,
+      busCapacity: 1,
+      carCount: 0,
+      stopCount: 4,
+    });
+    const initial = new Map(
+      simulation
+        .readFrame()
+        .entities.filter((entity) => entity.kind === 'resident')
+        .map((entity) => [entity.id, entity.current]),
+    );
+    let previousFrame = simulation.readFrame();
+    for (let tick = 0; tick < 90; tick += 1) {
+      simulation.step();
+      const frame = simulation.readFrame();
+      const previousById = new Map(previousFrame.entities.map((entity) => [entity.id, entity]));
+      const pedestrians = frame.entities.filter(
+        (entity) =>
+          entity.kind === 'resident' && entity.visible !== false && entity.stage !== 'riding',
+      );
+      for (const pedestrian of pedestrians) {
+        const previous = previousById.get(pedestrian.id);
+        if (previous?.kind === 'resident') {
+          const stepDistance = Math.hypot(
+            pedestrian.current.x - previous.current.x,
+            pedestrian.current.z - previous.current.z,
+          );
+          expect(stepDistance).toBeLessThan(0.2);
+        }
+      }
+      for (let leftIndex = 0; leftIndex < pedestrians.length; leftIndex += 1) {
+        const left = pedestrians[leftIndex];
+        if (!left) continue;
+        for (let rightIndex = leftIndex + 1; rightIndex < pedestrians.length; rightIndex += 1) {
+          const right = pedestrians[rightIndex];
+          if (!right) continue;
+          const separation = Math.hypot(
+            left.current.x - right.current.x,
+            left.current.z - right.current.z,
+          );
+          expect(separation).toBeGreaterThanOrEqual(
+            (left.crowdRadius ?? 0.2) + (right.crowdRadius ?? 0.2) - 0.02,
+          );
+        }
+      }
+      previousFrame = frame;
+    }
+    const finalResidents = simulation
+      .readFrame()
+      .entities.filter(
+        (entity) =>
+          entity.kind === 'resident' && entity.visible !== false && entity.stage !== 'waiting',
+      );
+    const progressed = finalResidents.filter((resident) => {
+      const start = initial.get(resident.id);
+      return (
+        start !== undefined &&
+        Math.hypot(resident.current.x - start.x, resident.current.z - start.z) > 0.3
+      );
+    });
+    expect(progressed.length).toBeGreaterThan(2);
+    simulation.dispose();
+  });
+
+  it('keeps the seeded crosswalk scene live without entering occupied junctions', () => {
+    const simulation = createCitySimulation({
+      seed: 23,
+      residentCount: 16,
+      busCount: 2,
+      busCapacity: 18,
+      carCount: 15,
+      stopCount: 4,
+    });
+    const initialCars = new Map(
+      simulation
+        .readFrame()
+        .entities.filter((entity) => entity.kind === 'car')
+        .map((entity) => [entity.id, entity.current]),
+    );
+    const waitingTicks = new Map<number, number>();
+    let maximumClearRightWait = 0;
+
+    for (let tick = 0; tick < 1_200; tick++) {
+      simulation.step();
+      const frame = simulation.readFrame();
+      const activeJunctions = new Set(
+        frame.crossings
+          .filter((crossing) => crossing.phase === 'crossing')
+          .map(
+            (crossing) =>
+              frame.map.crosswalks.find((entry) => entry.id === crossing.crosswalkId)
+                ?.junctionNodeId,
+          )
+          .filter((junctionId): junctionId is string => junctionId !== undefined),
+      );
+      const occupiedJunctions = new Set(
+        frame.entities
+          .filter(
+            (entity) =>
+              (entity.kind === 'car' || entity.kind === 'bus') &&
+              entity.insideJunction &&
+              entity.junctionId,
+          )
+          .map((entity) => entity.junctionId),
+      );
+
+      for (const crossing of frame.crossings) {
+        if (crossing.phase !== 'crossing') {
+          continue;
+        }
+
+        const crosswalk = frame.map.crosswalks.find((entry) => entry.id === crossing.crosswalkId);
+
+        expect(crosswalk).toBeDefined();
+        expect(occupiedJunctions.has(crosswalk?.junctionNodeId)).toBe(false);
+      }
+
+      for (const car of frame.entities.filter((entity) => entity.kind === 'car')) {
+        const edge = frame.map.edges.find((candidate) => candidate.id === car.roadEdgeId);
+        const junctionId = edge?.to;
+
+        if (
+          car.state !== 'yielding' ||
+          car.waitReason !== 'wait-right' ||
+          !junctionId ||
+          activeJunctions.has(junctionId)
+        ) {
+          waitingTicks.set(car.id, 0);
+          continue;
+        }
+
+        const ticks = (waitingTicks.get(car.id) ?? 0) + 1;
+        waitingTicks.set(car.id, ticks);
+        maximumClearRightWait = Math.max(maximumClearRightWait, ticks);
+      }
+    }
+
+    const finalFrame = simulation.readFrame();
+    const carsMoved = finalFrame.entities
+      .filter((entity) => entity.kind === 'car')
+      .filter((entity) => {
+        const initial = initialCars.get(entity.id);
+        return (
+          initial !== undefined &&
+          Math.hypot(entity.current.x - initial.x, entity.current.z - initial.z) > 4
+        );
+      }).length;
+
+    expect(carsMoved).toBeGreaterThan(10);
+    expect(maximumClearRightWait).toBeLessThan(180);
+    expect(finalFrame.stats.completedTrips).toBeGreaterThan(0);
+    simulation.dispose();
+  }, 20_000);
+
+  it('retains the junction deadlock watchdog trigger under dense vehicle pressure', () => {
+    const simulation = createCitySimulation({
+      seed: 23,
+      residentCount: 1,
+      busCount: 0,
+      carCount: 50,
+      stopCount: 4,
+    });
+    let sawDeadlockRelease = false;
+
+    for (let tick = 0; tick < 1_200; tick++) {
+      simulation.step();
+      sawDeadlockRelease ||= simulation
+        .readFrame()
+        .entities.some(
+          (entity) => entity.kind === 'car' && entity.waitReason === 'deadlock-release',
+        );
+    }
+
+    expect(sawDeadlockRelease).toBe(true);
+    simulation.dispose();
+  }, 60_000);
+
   it('uses repeatable seeded road turns without immediate U-turns', () => {
     const first = createCitySimulation({ seed: 812, residentCount: 1, busCount: 0, carCount: 2 });
     const repeated = createCitySimulation({
@@ -397,7 +793,7 @@ describe('city simulation', () => {
     const enteredJunctions = new Set<number>();
     const clearedJunctions = new Set<number>();
 
-    for (let tick = 0; tick < 240; tick++) {
+    for (let tick = 0; tick < 600; tick++) {
       simulation.step();
       const frame = simulation.readFrame();
       const buses = frame.entities.filter((entity) => entity.kind === 'bus');
@@ -484,8 +880,9 @@ describe('city simulation', () => {
     const simulation = createCitySimulation({
       seed: 230,
       residentCount: 16,
-      busCount: 1,
+      busCount: 2,
       busCapacity: 16,
+      carCount: 0,
       stopCount: 4,
     });
 

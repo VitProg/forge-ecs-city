@@ -6,6 +6,17 @@ export interface RoadGraphEdge {
   readonly to: string;
 }
 
+export interface RoadDestinationPlan {
+  readonly goalNodeId: string;
+  readonly edgeIds: readonly string[];
+  readonly hopDistance: number;
+}
+
+export interface TrafficPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface JunctionIntent {
   readonly vehicleId: string;
   readonly arrivalTick: number;
@@ -34,6 +45,240 @@ const DIRECTION_VECTORS: Readonly<Record<CardinalDirection, readonly [number, nu
 };
 const PATH_SAMPLE_COUNT = 20;
 const PATH_CONFLICT_DISTANCE = 0.3;
+
+/** Caps motion at the safe body gap to an ahead same-lane leader, including a near merge. */
+export function constrainFollowerAdvance(
+  followerPath: readonly TrafficPoint[],
+  leaderPath: readonly TrafficPoint[],
+  desiredMove: number,
+  followerHalfLength: number,
+  leaderHalfLength: number,
+  laneTolerance = 0.85,
+  mergeApproachTolerance = 1.5,
+  bodyGap = 0.55,
+): number {
+  if (followerPath.length < 2 || leaderPath.length === 0) {
+    return desiredMove;
+  }
+  const currentProjection = projectTrafficPoint(followerPath, leaderPath[0]!);
+  if (
+    !currentProjection ||
+    currentProjection.alongDistance <= 0.1 ||
+    currentProjection.lateralDistance > mergeApproachTolerance
+  ) {
+    return desiredMove;
+  }
+  const leaderFirstNext = leaderPath[1];
+  const leaderDirection = leaderFirstNext
+    ? normalizeTrafficVector(
+        leaderFirstNext.x - leaderPath[0]!.x,
+        leaderFirstNext.y - leaderPath[0]!.y,
+      )
+    : currentProjection.direction;
+  if (dotTraffic(currentProjection.direction, leaderDirection) < 0.2) {
+    return desiredMove;
+  }
+
+  let allowedMove = desiredMove;
+  let leaderDistance = 0;
+  const safeCenterDistance = followerHalfLength + leaderHalfLength + bodyGap;
+  for (let pointIndex = 0; pointIndex < leaderPath.length; pointIndex += 1) {
+    const leaderPoint = leaderPath[pointIndex];
+    if (!leaderPoint) {
+      continue;
+    }
+    const previousPoint = pointIndex > 0 ? leaderPath[pointIndex - 1] : undefined;
+    if (previousPoint) {
+      leaderDistance += trafficDistance(previousPoint, leaderPoint);
+    }
+    const projection = projectTrafficPoint(followerPath, leaderPoint);
+    if (
+      !projection ||
+      projection.alongDistance <= 0.1 ||
+      projection.lateralDistance > laneTolerance
+    ) {
+      continue;
+    }
+    const direction = trafficDirectionAtDistance(leaderPath, leaderDistance);
+    if (dotTraffic(projection.direction, direction) < 0.7) {
+      continue;
+    }
+    allowedMove = Math.min(
+      allowedMove,
+      Math.max(0, projection.alongDistance - leaderDistance - safeCenterDistance),
+    );
+  }
+  return allowedMove;
+}
+
+function projectTrafficPoint(
+  points: readonly TrafficPoint[],
+  target: TrafficPoint,
+): { alongDistance: number; lateralDistance: number; direction: TrafficPoint } | undefined {
+  let distanceFromStart = 0;
+  let bestAlongDistance = 0;
+  let bestLateralSquared = Number.POSITIVE_INFINITY;
+  let bestDirection: TrafficPoint = { x: 0, y: 0 };
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    if (!start || !end) {
+      continue;
+    }
+    const deltaX = end.x - start.x;
+    const deltaY = end.y - start.y;
+    const segmentLength = Math.hypot(deltaX, deltaY);
+    const projection =
+      segmentLength > 0
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              ((target.x - start.x) * deltaX + (target.y - start.y) * deltaY) /
+                (segmentLength * segmentLength),
+            ),
+          )
+        : 0;
+    const projectedX = start.x + deltaX * projection;
+    const projectedY = start.y + deltaY * projection;
+    const offsetX = target.x - projectedX;
+    const offsetY = target.y - projectedY;
+    const lateralSquared = offsetX * offsetX + offsetY * offsetY;
+    if (lateralSquared < bestLateralSquared) {
+      bestLateralSquared = lateralSquared;
+      bestAlongDistance = distanceFromStart + segmentLength * projection;
+      bestDirection =
+        segmentLength > 0
+          ? { x: deltaX / segmentLength, y: deltaY / segmentLength }
+          : { x: 0, y: 0 };
+    }
+    distanceFromStart += segmentLength;
+  }
+  return Number.isFinite(bestLateralSquared)
+    ? {
+        alongDistance: bestAlongDistance,
+        lateralDistance: Math.sqrt(bestLateralSquared),
+        direction: bestDirection,
+      }
+    : undefined;
+}
+
+function trafficDirectionAtDistance(
+  points: readonly TrafficPoint[],
+  targetDistance: number,
+): TrafficPoint {
+  let traversed = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    if (!start || !end) {
+      continue;
+    }
+    const length = trafficDistance(start, end);
+    if (traversed + length >= targetDistance || index === points.length - 1) {
+      return normalizeTrafficVector(end.x - start.x, end.y - start.y);
+    }
+    traversed += length;
+  }
+  return { x: 0, y: 0 };
+}
+
+function normalizeTrafficVector(x: number, y: number): TrafficPoint {
+  const length = Math.hypot(x, y);
+  return length > 0 ? { x: x / length, y: y / length } : { x: 0, y: 0 };
+}
+
+function dotTraffic(first: TrafficPoint, second: TrafficPoint): number {
+  return first.x * second.x + first.y * second.y;
+}
+
+function trafficDistance(first: TrafficPoint, second: TrafficPoint): number {
+  return Math.hypot(second.x - first.x, second.y - first.y);
+}
+
+/** Chooses a reachable seeded junction goal and a shortest directed route to it. */
+export function chooseRoadDestinationPlan(
+  edges: readonly RoadGraphEdge[],
+  currentEdge: RoadGraphEdge,
+  random: () => number,
+): RoadDestinationPlan | undefined {
+  const outgoingByNode = new Map<string, RoadGraphEdge[]>();
+  for (const edge of edges) {
+    const outgoing = outgoingByNode.get(edge.from) ?? [];
+    outgoing.push(edge);
+    outgoingByNode.set(edge.from, outgoing);
+  }
+  for (const outgoing of outgoingByNode.values()) {
+    outgoing.sort((left, right) => compareIds(left.id, right.id));
+  }
+
+  interface SearchState {
+    readonly previousNodeId: string;
+    readonly nodeId: string;
+    readonly edgeIds: readonly string[];
+    readonly distance: number;
+  }
+  const queue: SearchState[] = [
+    {
+      previousNodeId: currentEdge.from,
+      nodeId: currentEdge.to,
+      edgeIds: [],
+      distance: 0,
+    },
+  ];
+  const visited = new Set([`${currentEdge.from}\u0000${currentEdge.to}`]);
+  const destinations = new Map<string, SearchState>();
+
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const state = queue[cursor];
+    if (!state) {
+      continue;
+    }
+    const outgoing = outgoingByNode.get(state.nodeId) ?? [];
+    const alternatives = outgoing.filter((edge) => edge.to !== state.previousNodeId);
+    const candidates = alternatives.length > 0 ? alternatives : outgoing;
+    for (const edge of candidates) {
+      const stateKey = `${state.nodeId}\u0000${edge.to}`;
+      if (visited.has(stateKey)) {
+        continue;
+      }
+      visited.add(stateKey);
+      const nextState: SearchState = {
+        previousNodeId: state.nodeId,
+        nodeId: edge.to,
+        edgeIds: [...state.edgeIds, edge.id],
+        distance: state.distance + 1,
+      };
+      queue.push(nextState);
+      const existing = destinations.get(edge.to);
+      if (!existing || nextState.distance < existing.distance) {
+        destinations.set(edge.to, nextState);
+      }
+    }
+  }
+
+  const reachable = [...destinations.values()];
+  if (reachable.length === 0) {
+    return undefined;
+  }
+  const maxDistance = Math.max(...reachable.map((destination) => destination.distance));
+  const sample = random();
+  const normalizedSample = Number.isFinite(sample) ? Math.max(0, Math.min(0.999999999, sample)) : 0;
+  const targetDistance = 1 + Math.floor(normalizedSample * maxDistance);
+  const layer = reachable.filter((destination) => destination.distance === targetDistance);
+  const destinationSample = random();
+  const normalizedDestination = Number.isFinite(destinationSample)
+    ? Math.max(0, Math.min(0.999999999, destinationSample))
+    : 0;
+  const destination = layer[Math.floor(normalizedDestination * layer.length)];
+  return destination
+    ? {
+        goalNodeId: destination.nodeId,
+        edgeIds: [currentEdge.id, ...destination.edgeIds],
+        hopDistance: destination.distance,
+      }
+    : undefined;
+}
 
 /** Chooses a seeded outgoing road edge and avoids an immediate U-turn when possible. */
 export function chooseNextRoadEdge(

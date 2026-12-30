@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  createPedestrianCrowdIndex,
+  PedestrianQueueSlots,
+  pedestrianRadius,
+  queueSlotPosition,
+} from './pedestrian-crowd';
+
+describe('pedestrian crowd helper', () => {
+  it('resolves a same-seed crowd deterministically without corridor escape', () => {
+    const resolveCrowd = (): Array<{ x: number; y: number }> => {
+      const index = createPedestrianCrowdIndex(1.2);
+      const initial = Array.from({ length: 8 }, (_, offset) => ({
+        id: offset + 1,
+        position: { x: offset * 0.52, y: 0 },
+        radius: pedestrianRadius(73, offset + 1),
+      }));
+      for (const member of initial) index.add(member);
+      const result: Array<{ x: number; y: number }> = [];
+
+      for (const member of initial) {
+        const position = index.resolve({
+          id: member.id,
+          from: { x: 0, y: 0 },
+          to: { x: 10, y: 0 },
+          desiredPosition: { x: member.position.x + 0.08, y: 0 },
+          radius: member.radius,
+          corridorHalfWidth: 0.7,
+          seed: 73,
+          maxMoveDistance: 0.1,
+        });
+        index.update(member.id, position);
+        result.push(position);
+      }
+
+      return result;
+    };
+
+    const first = resolveCrowd();
+    const repeated = resolveCrowd();
+    expect(first).toEqual(repeated);
+    expect(first.every((point) => Math.abs(point.y) <= 0.52)).toBe(true);
+    expect(first.every((point, index) => point.x >= index * 0.52 - 0.02)).toBe(true);
+  });
+
+  it('keeps converging residents on bounded, non-oscillating steps', () => {
+    const index = createPedestrianCrowdIndex();
+    let positions = [
+      { x: 3, y: 0 },
+      { x: 4, y: 0 },
+    ];
+    const radii = [0.2, 0.2];
+
+    for (let tick = 0; tick < 30; tick++) {
+      index.clear();
+      for (let resident = 0; resident < positions.length; resident++) {
+        index.add({ id: resident + 1, position: positions[resident]!, radius: radii[resident]! });
+      }
+      const next = positions.map((position, resident) => {
+        const desiredX = resident === 0 ? 3.5 : 3.5;
+        const resolved = index.resolve({
+          id: resident + 1,
+          from: { x: 0, y: 0 },
+          to: { x: 10, y: 0 },
+          desiredPosition: { x: desiredX, y: 0 },
+          radius: radii[resident]!,
+          corridorHalfWidth: 0.7,
+          seed: 44,
+          maxMoveDistance: 0.1,
+        });
+        expect(Math.hypot(resolved.x - position.x, resolved.y - position.y)).toBeLessThanOrEqual(
+          0.1001,
+        );
+        expect(resolved.x).toBeGreaterThanOrEqual(position.x - 0.0201);
+        index.update(resident + 1, resolved);
+        return resolved;
+      });
+      const spacing = Math.hypot(next[0]!.x - next[1]!.x, next[0]!.y - next[1]!.y);
+      expect(spacing).toBeGreaterThanOrEqual(0.479);
+      positions = next;
+    }
+  });
+
+  it('keeps queue allocations stable and reuses a released slot', () => {
+    const slots = new PedestrianQueueSlots();
+    expect(slots.acquire('stop-a', 10)).toBe(0);
+    expect(slots.acquire('stop-a', 11)).toBe(1);
+    expect(slots.acquire('stop-a', 10)).toBe(0);
+    expect(slots.release('stop-a', 10)).toBe(true);
+    expect(slots.getSlot('stop-a', 10)).toBeUndefined();
+    expect(slots.acquire('stop-a', 12)).toBe(0);
+    expect(slots.getSlot('stop-a', 11)).toBe(1);
+  });
+
+  it('keeps the stable lane bias anchored to the graph segment without drift', () => {
+    const index = createPedestrianCrowdIndex();
+    let position = { x: 2, y: 0 };
+    index.add({ id: 21, position, radius: 0.2 });
+
+    for (let tick = 0; tick < 40; tick++) {
+      index.clear();
+      index.add({ id: 21, position, radius: 0.2 });
+      position = index.resolve({
+        id: 21,
+        from: { x: 0, y: 0 },
+        to: { x: 10, y: 0 },
+        desiredPosition: { x: 2, y: 0 },
+        radius: 0.2,
+        corridorHalfWidth: 0.55,
+        seed: 9,
+        maxMoveDistance: 0.12,
+      });
+      index.update(21, position);
+    }
+
+    expect(position.x).toBeCloseTo(2, 8);
+    expect(Math.abs(position.y)).toBeLessThanOrEqual(0.1);
+  });
+
+  it('places queue positions along the supplied sidewalk tangent within its clear run', () => {
+    const platform = { x: 4, y: 3 };
+    const first = queueSlotPosition(platform, { x: 1, y: 0 }, 0, 0.2, 2);
+    const second = queueSlotPosition(platform, { x: 1, y: 0 }, 1, 0.2, 2);
+    const overflow = queueSlotPosition(platform, { x: 1, y: 0 }, 6, 0.2, 2);
+    expect(first).toEqual(platform);
+    expect(second).toEqual({ x: 3.48, y: 3 });
+    expect(overflow).toBeUndefined();
+  });
+
+  it('keeps seeded body radii stable and bounded', () => {
+    expect(pedestrianRadius(11, 42)).toBe(pedestrianRadius(11, 42));
+    expect(pedestrianRadius(11, 42)).toBeGreaterThanOrEqual(0.18);
+    expect(pedestrianRadius(11, 42)).toBeLessThanOrEqual(0.22);
+    expect(pedestrianRadius(11, 42)).not.toBe(pedestrianRadius(12, 42));
+  });
+});

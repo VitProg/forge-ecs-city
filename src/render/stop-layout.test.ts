@@ -23,7 +23,8 @@ describe('bus stop shelter layout', () => {
       const map = createFixedCityMap(stopCount);
       const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
 
-      expect(map.crosswalks).toHaveLength(80);
+      const mergedConnectorCount = map.blocks.filter((block) => block.mergedFrom?.length).length;
+      expect(map.crosswalks).toHaveLength(80 - 2 * mergedConnectorCount);
       for (const stop of map.stops) {
         const platformNode = nodeById.get(stop.platformNodeId);
         const crosswalk = map.crosswalks.find((record) => record.id === stop.crosswalkId);

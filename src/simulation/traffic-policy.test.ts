@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   arbitrateJunction,
+  constrainFollowerAdvance,
+  chooseRoadDestinationPlan,
   chooseNextRoadEdge,
   junctionPathsConflict,
   type JunctionIntent,
@@ -42,6 +44,59 @@ describe('traffic policy', () => {
 
     expect(first).toEqual(['east', 'west']);
     expect(second).toEqual(first);
+  });
+
+  it('chooses a seeded reachable hop-distance goal and shortest directed route', () => {
+    const current: RoadGraphEdge = { id: 'a-b', from: 'a', to: 'b' };
+    const edges: RoadGraphEdge[] = [
+      current,
+      { id: 'b-a', from: 'b', to: 'a' },
+      { id: 'b-c', from: 'b', to: 'c' },
+      { id: 'c-b', from: 'c', to: 'b' },
+      { id: 'c-d', from: 'c', to: 'd' },
+      { id: 'd-c', from: 'd', to: 'c' },
+      { id: 'd-e', from: 'd', to: 'e' },
+    ];
+    const shortest = chooseRoadDestinationPlan(edges, current, () => 0);
+    const farthest = chooseRoadDestinationPlan(edges, current, () => 0.999);
+
+    expect(shortest).toEqual({ goalNodeId: 'c', edgeIds: ['a-b', 'b-c'], hopDistance: 1 });
+    expect(farthest).toEqual({
+      goalNodeId: 'e',
+      edgeIds: ['a-b', 'b-c', 'c-d', 'd-e'],
+      hopDistance: 3,
+    });
+  });
+
+  it('keeps car and bus bodies separated in either same-lane follower order', () => {
+    const lane = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+    ];
+    const leaderAhead = [
+      { x: 3, y: 0 },
+      { x: 8, y: 0 },
+    ];
+    const carBehindBus = constrainFollowerAdvance(lane, leaderAhead, 1.5, 0.8, 1.1);
+    const busBehindCar = constrainFollowerAdvance(lane, leaderAhead, 1.5, 1.1, 0.8);
+
+    expect(carBehindBus).toBeCloseTo(0.55, 6);
+    expect(busBehindCar).toBeCloseTo(0.55, 6);
+  });
+
+  it('holds a follower before a leader merges into its lane around a curve', () => {
+    const followerPath = [
+      { x: 0, y: 0 },
+      { x: 6, y: 0 },
+    ];
+    const mergingLeaderPath = [
+      { x: 3, y: -1.2 },
+      { x: 3.5, y: -0.5 },
+      { x: 4, y: 0 },
+      { x: 6, y: 0 },
+    ];
+
+    expect(constrainFollowerAdvance(followerPath, mergingLeaderPath, 1.5, 0.8, 1.1)).toBe(0);
   });
 
   it('gives way to a conflicting vehicle approaching from the right', () => {

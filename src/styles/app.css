@@ -102,6 +102,7 @@ h1 {
   font-size: 11px;
 }
 .viewport {
+  position: relative;
   height: min(72vh, 760px);
   min-height: 450px;
   overflow: hidden;
@@ -109,6 +110,20 @@ h1 {
   border-radius: 12px;
   background: #d7e3d8;
   touch-action: none;
+}
+.render-fps {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(18, 30, 28, 0.72);
+  color: #d7eee4;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .viewport canvas {
   display: block;
@@ -118,6 +133,15 @@ h1 {
 }
 .scene-hint {
   padding: 10px 2px 0;
+}
+.scene-bottom-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 12px;
+}
+.scene-bottom-row > .panel-block {
+  min-width: 0;
 }
 .side-panel {
   display: flex;
@@ -240,6 +264,20 @@ h1 {
 .inspector-block {
   flex: 1;
 }
+.inspector-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #18211e;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+}
+.inspector-close:hover {
+  color: var(--mint);
+}
 .inspector-name {
   display: flex;
   justify-content: space-between;
@@ -270,6 +308,13 @@ dd {
   margin: 0;
   max-width: 60%;
   overflow-wrap: anywhere;
+  text-align: right;
+}
+.inspector-stop-buses dd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 70%;
   text-align: right;
 }
 .panel-footnote {
@@ -355,6 +400,9 @@ dd {
   }
   .scene-head {
     min-height: 68px;
+  }
+  .scene-bottom-row {
+    grid-template-columns: 1fr;
   }
   .viewport {
     height: min(59vh, 590px);

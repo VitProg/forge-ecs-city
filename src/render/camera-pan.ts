@@ -1,66 +1,68 @@
-export interface GroundPanCamera {
-  readonly targetX: number;
-  readonly targetY: number;
-  readonly targetZ: number;
+export interface ScreenPanCamera {
   readonly yaw: number;
   readonly pitch: number;
   readonly distance: number;
   readonly fovDegrees: number;
-  readonly aspect: number;
 }
 
-export interface GroundPoint {
+export interface CameraTranslation {
   readonly x: number;
+  readonly y: number;
   readonly z: number;
 }
 
-/** Projects normalized screen coordinates onto the ground plane. */
-export function groundPointAtScreen(
-  camera: GroundPanCamera,
-  ndcX: number,
-  ndcY: number,
-): GroundPoint | undefined {
-  const halfFov = (camera.fovDegrees * Math.PI) / 360;
-  const tangent = Math.tan(halfFov);
-  const horizontal = Math.cos(camera.pitch) * camera.distance;
-  const cameraX = camera.targetX + Math.sin(camera.yaw) * horizontal;
-  const cameraY = camera.targetY + Math.sin(camera.pitch) * camera.distance;
-  const cameraZ = camera.targetZ + Math.cos(camera.yaw) * horizontal;
-  const forwardX = -Math.sin(camera.yaw) * Math.cos(camera.pitch);
-  const forwardY = -Math.sin(camera.pitch);
-  const forwardZ = -Math.cos(camera.yaw) * Math.cos(camera.pitch);
-  const rightX = Math.cos(camera.yaw);
-  const rightZ = -Math.sin(camera.yaw);
-  const upX = Math.sin(camera.yaw) * Math.sin(camera.pitch);
-  const upY = Math.cos(camera.pitch);
-  const upZ = Math.cos(camera.yaw) * Math.sin(camera.pitch);
-  const rayX = forwardX + rightX * ndcX * tangent * camera.aspect + upX * ndcY * tangent;
-  const rayY = forwardY + upY * ndcY * tangent;
-  const rayZ = forwardZ + rightZ * ndcX * tangent * camera.aspect + upZ * ndcY * tangent;
-  if (rayY >= -0.035) {
-    return undefined;
-  }
-  const rayScale = -cameraY / rayY;
-  if (!Number.isFinite(rayScale) || rayScale < 0) {
-    return undefined;
-  }
-  const point = { x: cameraX + rayX * rayScale, z: cameraZ + rayZ * rayScale };
-  if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) {
-    return undefined;
-  }
-  return point;
+export interface CameraTarget {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
 }
 
-/** Returns the target adjustment that keeps a ground point under the pointer. */
-export function groundPanOffset(
-  camera: GroundPanCamera,
-  ndcX: number,
-  ndcY: number,
-  anchor: GroundPoint,
-): GroundPoint | undefined {
-  const current = groundPointAtScreen(camera, ndcX, ndcY);
-  if (!current) {
+/** Returns camera position from a target and a fixed orbit offset. */
+export function cameraPositionForTarget(
+  target: CameraTarget,
+  camera: Pick<ScreenPanCamera, 'yaw' | 'pitch' | 'distance'>,
+): CameraTarget {
+  const horizontal = Math.cos(camera.pitch) * camera.distance;
+  return {
+    x: target.x + Math.sin(camera.yaw) * horizontal,
+    y: target.y + Math.sin(camera.pitch) * camera.distance,
+    z: target.z + Math.cos(camera.yaw) * horizontal,
+  };
+}
+
+/** Converts screen-pixel drag into equal-scale camera-plane translation. */
+export function screenPanOffset(
+  camera: ScreenPanCamera,
+  deltaPixelsX: number,
+  deltaPixelsY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): CameraTranslation | undefined {
+  if (
+    viewportWidth <= 0 ||
+    viewportHeight <= 0 ||
+    camera.distance <= 0 ||
+    !Number.isFinite(deltaPixelsX) ||
+    !Number.isFinite(deltaPixelsY)
+  ) {
     return undefined;
   }
-  return { x: anchor.x - current.x, z: anchor.z - current.z };
+  const halfFov = (camera.fovDegrees * Math.PI) / 360;
+  const worldUnitsPerPixel = (2 * camera.distance * Math.tan(halfFov)) / viewportHeight;
+  const rightX = Math.cos(camera.yaw);
+  const rightZ = -Math.sin(camera.yaw);
+  const upX = -Math.sin(camera.yaw) * Math.sin(camera.pitch);
+  const upY = Math.cos(camera.pitch);
+  const upZ = -Math.cos(camera.yaw) * Math.sin(camera.pitch);
+  const rightDistance = deltaPixelsX * worldUnitsPerPixel;
+  const upDistance = deltaPixelsY * worldUnitsPerPixel;
+  const offset = {
+    x: -rightX * rightDistance + upX * upDistance,
+    y: upY * upDistance,
+    z: -rightZ * rightDistance + upZ * upDistance,
+  };
+  if (!Number.isFinite(offset.x) || !Number.isFinite(offset.y) || !Number.isFinite(offset.z)) {
+    return undefined;
+  }
+  return offset;
 }

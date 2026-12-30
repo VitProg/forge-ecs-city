@@ -2,7 +2,10 @@ export interface AppShell {
   readonly viewport: HTMLElement;
   readonly status: HTMLElement;
   readonly stats: HTMLElement;
+  readonly worldInfo: HTMLElement;
   readonly inspector: HTMLElement;
+  readonly inspectorPanel: HTMLElement;
+  readonly inspectorCloseButton: HTMLButtonElement;
   readonly pauseButton: HTMLButtonElement;
   readonly stepButton: HTMLButtonElement;
   readonly resetButton: HTMLButtonElement;
@@ -14,9 +17,9 @@ export interface AppShell {
   readonly busCountInput: HTMLInputElement;
   readonly carCountInput: HTMLInputElement;
   readonly stopCountSelect: HTMLSelectElement;
+  readonly citySizeSelect: HTMLSelectElement;
   readonly applyConfigButton: HTMLButtonElement;
   readonly speedSelect: HTMLSelectElement;
-  readonly selection: HTMLSelectElement;
 }
 
 /** Creates the responsive city controls and inspection panel. */
@@ -39,6 +42,16 @@ export function createAppShell(root: HTMLElement): AppShell {
           </div>
           <div class="viewport" id="viewport" aria-label="Interactive 3D city"></div>
           <div class="scene-hint">Drag to orbit · Shift-drag to pan · Pinch or scroll to zoom</div>
+          <div class="scene-bottom-row">
+            <section class="panel-block">
+              <div class="panel-title"><span class="eyebrow">CITY PULSE</span></div>
+              <div class="stats-grid" id="stats-panel"></div>
+            </section>
+            <section class="panel-block">
+              <div class="panel-title"><span class="eyebrow">WORLD INFO</span></div>
+              <div class="stats-grid" id="world-info-panel"></div>
+            </section>
+          </div>
         </section>
         <aside class="side-panel">
           <section class="panel-block">
@@ -55,8 +68,9 @@ export function createAppShell(root: HTMLElement): AppShell {
               <label>Buses<input id="bus-count-input" type="number" min="1" max="12" value="2" /></label>
               <label>Cars<input id="car-count-input" type="number" min="0" max="500" value="15" /></label>
               <label>Stops<select id="stop-count-select"><option value="4">4</option><option value="6">6</option></select></label>
+              <label>City size<select id="city-size-select"><option value="4">4 × 4</option><option value="6">6 × 6</option><option value="8">8 × 8</option></select></label>
             </div>
-            <button class="button-secondary apply-config" id="apply-config-button" type="button">Apply counts</button>
+            <button class="button-secondary apply-config" id="apply-config-button" type="button">Apply city setup</button>
             <div class="control-row">
               <button class="button-primary" id="pause-button" type="button">Pause</button>
               <button class="button-secondary" id="step-button" type="button">Step</button>
@@ -70,17 +84,11 @@ export function createAppShell(root: HTMLElement): AppShell {
               <option value="2">2×</option><option value="4">4×</option>
             </select>
           </section>
-          <section class="panel-block">
-            <div class="panel-title"><span class="eyebrow">CITY PULSE</span></div>
-            <div class="stats-grid" id="stats-panel"></div>
-          </section>
-          <section class="panel-block inspector-block">
-            <div class="panel-title"><span class="eyebrow">INSPECTOR</span></div>
-            <label class="field-label" for="entity-select">Choose a resident or bus</label>
-            <select id="entity-select" class="select-control"></select>
+          <section class="panel-block inspector-block" hidden>
+            <div class="panel-title"><span class="eyebrow">INSPECTOR</span><button class="inspector-close" id="inspector-close" type="button" aria-label="Close inspector">×</button></div>
             <div class="inspector-content" id="inspector-content"></div>
           </section>
-          <p class="panel-footnote">Click a stop below to inspect its platform and waiting line.</p>
+          <p class="panel-footnote">Stops and waiting counts</p>
           <div class="stop-list" id="stop-list"></div>
         </aside>
       </main>
@@ -100,7 +108,10 @@ export function createAppShell(root: HTMLElement): AppShell {
     viewport: query<HTMLElement>('#viewport'),
     status: query<HTMLElement>('#render-status'),
     stats: query<HTMLElement>('#stats-panel'),
+    worldInfo: query<HTMLElement>('#world-info-panel'),
     inspector: query<HTMLElement>('#inspector-content'),
+    inspectorPanel: query<HTMLElement>('.inspector-block'),
+    inspectorCloseButton: query<HTMLButtonElement>('#inspector-close'),
     pauseButton: query<HTMLButtonElement>('#pause-button'),
     stepButton: query<HTMLButtonElement>('#step-button'),
     resetButton: query<HTMLButtonElement>('#reset-button'),
@@ -112,8 +123,8 @@ export function createAppShell(root: HTMLElement): AppShell {
     busCountInput: query<HTMLInputElement>('#bus-count-input'),
     carCountInput: query<HTMLInputElement>('#car-count-input'),
     stopCountSelect: query<HTMLSelectElement>('#stop-count-select'),
+    citySizeSelect: query<HTMLSelectElement>('#city-size-select'),
     applyConfigButton: query<HTMLButtonElement>('#apply-config-button'),
     speedSelect: query<HTMLSelectElement>('#speed-select'),
-    selection: query<HTMLSelectElement>('#entity-select'),
   };
 }

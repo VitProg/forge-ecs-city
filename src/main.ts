@@ -2,8 +2,9 @@ import '@pixi/3d';
 import './styles/app.css';
 
 import { createCityRenderer } from './render/createCityRenderer';
+import { uniqueRoadSegments } from './render/road-layout';
 import { createCitySimulation } from './simulation/city-simulation';
-import type { CityRenderFrame, RenderEntityRecord } from './shared/contracts';
+import type { CityRenderFrame, RenderEntityKind, RenderEntityRecord } from './shared/contracts';
 import { createAppShell } from './ui/createAppShell';
 
 const root = document.querySelector<HTMLElement>('#app');
@@ -26,8 +27,7 @@ let speed = Number(shell.speedSelect.value);
 let lastTimestamp = performance.now();
 let uiElapsed = 0;
 let animationFrame = 0;
-let selectedKey = '';
-let inspectedStopId: string | undefined;
+let selectedEntity: { readonly kind: RenderEntityKind; readonly id: number } | undefined;
 type CityPreset = 'trip' | 'city' | 'custom';
 
 let currentPreset: CityPreset = 'trip';
@@ -37,7 +37,9 @@ let currentConfig = {
   busCount: 2,
   carCount: 15,
   stopCount: 4 as 4 | 6,
+  citySize: 4 as 4 | 6 | 8,
 };
+shell.citySizeSelect.value = String(currentConfig.citySize);
 
 const renderStats = (frame: CityRenderFrame): void => {
   const { stats } = frame;
@@ -53,76 +55,128 @@ const renderStats = (frame: CityRenderFrame): void => {
   `;
 };
 
+const renderWorldInfo = (frame: CityRenderFrame): void => {
+  const meshStats = renderer?.getSceneMeshStats();
+  const walkNodeIds = new Set<string>();
+  for (const edge of frame.map.edges) {
+    if (edge.mode === 'walk') {
+      walkNodeIds.add(edge.from);
+      walkNodeIds.add(edge.to);
+    }
+  }
+  const mergedSourceIds = new Set(frame.map.blocks.flatMap((block) => block.mergedFrom ?? []));
+  const physicalBlocks = frame.map.blocks.filter(
+    (block) => block.mergedFrom?.length || !mergedSourceIds.has(block.id),
+  ).length;
+  const ecsEntities = frame.stats.ecsEntities;
+  shell.worldInfo.innerHTML = `
+    <div><strong>${ecsEntities ?? '—'}</strong><span>ECS entities</span></div>
+    <div><strong>${meshStats?.sceneMeshes ?? '—'}</strong><span>3D mesh objects</span></div>
+    <div><strong>${meshStats?.visibleMeshes ?? '—'}</strong><span>Visible 3D meshes</span></div>
+    <div><strong>${uniqueRoadSegments(frame.map).length}</strong><span>Road segments</span></div>
+    <div><strong>${walkNodeIds.size}</strong><span>Walk graph nodes</span></div>
+    <div><strong>${physicalBlocks}</strong><span>City blocks</span></div>
+    <div><strong>${frame.map.stops.length}</strong><span>Stops</span></div>
+  `;
+};
+
 const entityLabel = (entity: RenderEntityRecord): string => {
-  const subject = entity.kind === 'bus' ? `Bus ${entity.id}` : `Resident ${entity.id}`;
-  const detail = entity.stage ? entity.stage.replaceAll('-', ' ') : (entity.state ?? '');
+  const subject =
+    entity.kind === 'bus'
+      ? `Bus ${entity.id}`
+      : entity.kind === 'car'
+        ? `Car ${entity.id}`
+        : `Resident ${entity.id}`;
+  const detail = entity.stage ? statusLabel(entity.stage) : (entity.state ?? '');
   return `${subject}${detail ? ` · ${detail}` : ''}`;
 };
 
+const statusLabel = (status: string): string => {
+  const labels: Readonly<Record<string, string>> = {
+    choosing: 'Choosing a trip',
+    'walking-to-stop': 'Walking to stop',
+    'curb-wait': 'Waiting at crossing',
+    crossing: 'Crossing',
+    waiting: 'In line',
+    riding: 'On bus',
+    'walking-to-destination': 'Walking to destination',
+    'inside-building': 'Inside building',
+    arrived: 'Arrived',
+    unreachable: 'Route unavailable',
+    yielding: 'Yielding',
+    'wait-right': 'Yielding to traffic on the right',
+    pedestrian: 'Yielding at a pedestrian crossing',
+    downstream: 'Road ahead is blocked',
+    'deadlock-release': 'Released to clear a traffic deadlock',
+  };
+  return labels[status] ?? status.replaceAll('-', ' ');
+};
+
 const renderInspector = (frame: CityRenderFrame): void => {
-  if (inspectedStopId) {
-    const stop = frame.map.stops.find((record) => record.id === inspectedStopId);
-    if (stop) {
-      const crossing = frame.crossings.find((record) => record.crosswalkId === stop.crosswalkId);
-      shell.inspector.innerHTML = `
-        <div class="inspector-name"><b>${stop.name}</b><span>bus stop</span></div>
-        <dl><div><dt>Route order</dt><dd>${stop.routeIndex + 1} of ${frame.map.stops.length}</dd></div>
-          <div><dt>Waiting line</dt><dd>${frame.entities.filter((entity) => entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId === stop.id).length} residents</dd></div>
-          <div><dt>Platform node</dt><dd>${stop.platformNodeId}</dd></div>
-          ${crossing ? `<div><dt>Crosswalk</dt><dd>${crossing.phase} · ${crossing.waitingCount} waiting · ${crossing.crossingCount} crossing</dd></div>` : ''}</dl>
-      `;
+  if (selectedEntity?.kind === 'stop') {
+    const stop = frame.selectedStop?.id === selectedEntity.id ? frame.selectedStop : undefined;
+    if (!stop) {
+      selectedEntity = undefined;
+      shell.inspectorPanel.hidden = true;
+      shell.inspector.innerHTML = '';
       return;
     }
-  }
-  const choices = frame.entities.filter((entity) => entity.kind !== 'car');
-  const nextKey = shell.selection.value;
-  if (nextKey !== selectedKey) {
-    selectedKey = nextKey;
-  }
-  const currentOptions = [...shell.selection.options].map((option) => option.value);
-  const nextOptions = choices.map((entity) => `${entity.kind}:${entity.id}`);
-  if (currentOptions.join(',') !== nextOptions.join(',')) {
-    shell.selection.innerHTML = choices
-      .map(
-        (entity) => `<option value="${entity.kind}:${entity.id}">${entityLabel(entity)}</option>`,
-      )
-      .join('');
-    if (nextOptions.includes(selectedKey)) {
-      shell.selection.value = selectedKey;
-    } else if (choices[0]) {
-      shell.selection.value = `${choices[0].kind}:${choices[0].id}`;
-      selectedKey = shell.selection.value;
-    }
-  }
-  for (let index = 0; index < choices.length; index += 1) {
-    const option = shell.selection.options[index];
-    const entity = choices[index];
-    if (option && entity) {
-      option.textContent = entityLabel(entity);
-    }
-  }
-
-  const [kind, rawId] = shell.selection.value.split(':');
-  const selected = choices.find((entity) => entity.kind === kind && String(entity.id) === rawId);
-  if (!selected) {
-    shell.inspector.innerHTML = '<p class="empty-state">No entities available.</p>';
+    const headingForBus = (id: number): string => {
+      const bus = frame.entities.find((entity) => entity.kind === 'bus' && entity.id === id);
+      if (!bus) {
+        return '—';
+      }
+      const degrees = Math.round((bus.current.rotationY * 180) / Math.PI);
+      return `${((degrees % 360) + 360) % 360}°`;
+    };
+    const busRows = (ids: readonly number[], status: string): string =>
+      ids.length === 0
+        ? `<span class="empty-state">No buses ${status}</span>`
+        : ids
+            .map((id) => `<span>Bus ${id} · heading ${headingForBus(id)} · ${status}</span>`)
+            .join('');
+    shell.inspectorPanel.hidden = false;
+    shell.inspector.innerHTML = `
+      <div class="inspector-name"><b>${stop.name}</b><span>bus stop</span></div>
+      <dl>
+        <div><dt>Stop ID</dt><dd>${stop.stopId}</dd></div>
+        <div><dt>ECS ID</dt><dd>${stop.id}</dd></div>
+        <div><dt>Waiting line</dt><dd>${stop.waitingCount}</dd></div>
+        <div class="inspector-stop-buses"><dt>At platform</dt><dd>${busRows(stop.busesAtStop, 'at the platform')}</dd></div>
+        <div class="inspector-stop-buses"><dt>Approaching</dt><dd>${busRows(stop.approachingBusIds, 'approaching this stop')}</dd></div>
+        <div><dt>Position</dt><dd>${stop.position.x.toFixed(1)}, ${stop.position.z.toFixed(1)}</dd></div>
+        <div><dt>Platform</dt><dd>${stop.platformPosition.x.toFixed(1)}, ${stop.platformPosition.z.toFixed(1)}</dd></div>
+      </dl>
+    `;
     return;
   }
-  if (selected.kind === 'resident') {
-    simulation.selectResident(selected.id);
+  const selected = selectedEntity
+    ? frame.entities.find(
+        (entity) => entity.kind === selectedEntity?.kind && entity.id === selectedEntity.id,
+      )
+    : undefined;
+  if (!selected) {
+    selectedEntity = undefined;
+    shell.inspectorPanel.hidden = true;
+    shell.inspector.innerHTML = '';
+    return;
   }
+  const debug = frame.selectedDebug;
+  shell.inspectorPanel.hidden = false;
   const target = selected.destinationId ?? selected.targetId ?? selected.stopId ?? '—';
+  const waitReason = (selected as RenderEntityRecord & { readonly waitReason?: string }).waitReason;
   shell.inspector.innerHTML = `
     <div class="inspector-name"><b>${entityLabel(selected)}</b><span>${selected.kind}</span></div>
     <dl>
-      <div><dt>Trip stage</dt><dd>${selected.stage ?? selected.state ?? '—'}</dd></div>
-      ${selected.stage === 'curb-wait' ? '<div><dt>Right of way</dt><dd>Waiting for a safe gap</dd></div>' : ''}
-      ${selected.kind !== 'resident' && selected.state === 'yielding' ? '<div><dt>Right of way</dt><dd>Yielding</dd></div>' : ''}
+      <div><dt>State</dt><dd>${statusLabel(selected.stage ?? selected.state ?? '—')}</dd></div>
+      ${waitReason ? `<div><dt>Waiting for</dt><dd>${statusLabel(waitReason)}</dd></div>` : ''}
       <div><dt>Travel mode</dt><dd>${selected.travelMode ?? '—'}</dd></div>
-      <div><dt>Target</dt><dd>${target}</dd></div>
+      <div><dt>Target</dt><dd>${debug?.targetId ?? target}</dd></div>
+      ${debug?.reason ? `<div><dt>Reason</dt><dd>${statusLabel(debug.reason)}</dd></div>` : ''}
       <div><dt>Route point</dt><dd>${selected.routeIndex ?? '—'}</dd></div>
       <div><dt>Queue order</dt><dd>${selected.queueSequence ?? '—'}</dd></div>
       <div><dt>Occupancy</dt><dd>${selected.passengerCount ?? 0}${selected.capacity ? ` / ${selected.capacity}` : ''}</dd></div>
+      ${selected.visible !== false && debug?.remainingPoints.length ? `<div class="inspector-route"><dt>Remaining path</dt><dd>${debug.remainingPoints.map((point) => `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`).join(' → ')}</dd></div>` : ''}
     </dl>
   `;
 };
@@ -132,29 +186,18 @@ const renderStops = (frame: CityRenderFrame): void => {
   if (!stopList) {
     return;
   }
-  const existingButtons = [...stopList.querySelectorAll<HTMLButtonElement>('.stop-chip')];
+  const existingButtons = [...stopList.querySelectorAll<HTMLElement>('.stop-chip')];
   const stopsMatch =
     existingButtons.length === frame.map.stops.length &&
     existingButtons.every((button, index) => button.dataset.stop === frame.map.stops[index]?.id);
   if (!stopsMatch) {
     stopList.innerHTML = frame.map.stops
-      .map((stop) => `<button type="button" class="stop-chip" data-stop="${stop.id}"></button>`)
+      .map((stop) => `<div class="stop-chip" data-stop="${stop.id}"></div>`)
       .join('');
-    stopList.querySelectorAll<HTMLButtonElement>('.stop-chip').forEach((button) => {
-      button.addEventListener('click', () => {
-        const currentFrame = simulation.readFrame();
-        const stop = currentFrame.map.stops.find((record) => record.id === button.dataset.stop);
-        if (!stop) {
-          return;
-        }
-        inspectedStopId = stop.id;
-        renderInspector(currentFrame);
-      });
-    });
   }
 
   for (const stop of frame.map.stops) {
-    const button = stopList.querySelector<HTMLButtonElement>(`[data-stop="${stop.id}"]`);
+    const button = stopList.querySelector<HTMLElement>(`[data-stop="${stop.id}"]`);
     if (!button) {
       continue;
     }
@@ -169,10 +212,18 @@ const renderStops = (frame: CityRenderFrame): void => {
 void createCityRenderer(shell.viewport)
   .then((createdRenderer) => {
     renderer = createdRenderer;
+    renderer.setEntityPickHandler((entity) => {
+      selectedEntity = entity ? { kind: entity.kind, id: entity.id } : undefined;
+      simulation.selectEntity(selectedEntity?.kind, selectedEntity?.id);
+      const currentFrame = simulation.readFrame();
+      renderer?.render(currentFrame, selectedEntity);
+      renderInspector(currentFrame);
+    });
     shell.status.textContent = '3D scene ready';
     const frame = simulation.readFrame();
-    renderer.render(frame);
+    renderer.render(frame, selectedEntity);
     renderStats(frame);
+    renderWorldInfo(frame);
     renderInspector(frame);
     renderStops(frame);
 
@@ -183,10 +234,11 @@ void createCityRenderer(shell.viewport)
         simulation.advance(elapsed, speed);
       }
       const currentFrame = simulation.readFrame();
-      renderer?.render(currentFrame);
+      renderer?.render(currentFrame, selectedEntity);
       uiElapsed += elapsed;
       if (uiElapsed >= UI_INTERVAL_SECONDS) {
         renderStats(currentFrame);
+        renderWorldInfo(currentFrame);
         renderInspector(currentFrame);
         renderStops(currentFrame);
         uiElapsed = 0;
@@ -210,8 +262,17 @@ shell.stepButton.addEventListener('click', () => {
   simulation.step();
 });
 shell.resetButton.addEventListener('click', () => {
+  selectedEntity = undefined;
+  simulation.selectEntity(undefined);
+  renderInspector(simulation.readFrame());
   simulation.reset(currentConfig);
   renderer?.fitCity();
+});
+shell.inspectorCloseButton.addEventListener('click', () => {
+  selectedEntity = undefined;
+  simulation.selectEntity(undefined);
+  renderInspector(simulation.readFrame());
+  renderer?.render(simulation.readFrame(), undefined);
 });
 shell.fitButton.addEventListener('click', () => renderer?.fitCity());
 shell.streetButton.addEventListener('click', () => renderer?.streetView());
@@ -234,6 +295,7 @@ shell.applyConfigButton.addEventListener('click', () => {
   const busCount = shell.busCountInput.valueAsNumber;
   const carCount = shell.carCountInput.valueAsNumber;
   const stopCount = Number(shell.stopCountSelect.value) as 4 | 6;
+  const citySize = Number(shell.citySizeSelect.value) as 4 | 6 | 8;
   const inputs = [
     shell.seedInput,
     shell.residentCountInput,
@@ -241,7 +303,7 @@ shell.applyConfigButton.addEventListener('click', () => {
     shell.carCountInput,
   ];
   if (
-    ![seed, residentCount, busCount, carCount, stopCount].every(Number.isFinite) ||
+    ![seed, residentCount, busCount, carCount, stopCount, citySize].every(Number.isFinite) ||
     inputs.some((input) => !input.validity.valid)
   ) {
     inputs.find((input) => !input.validity.valid)?.reportValidity();
@@ -256,21 +318,16 @@ shell.applyConfigButton.addEventListener('click', () => {
     busCount,
     carCount,
     stopCount,
+    citySize,
   };
-  inspectedStopId = undefined;
-  selectedKey = '';
+  selectedEntity = undefined;
+  simulation.selectEntity(undefined);
   simulation.reset(currentConfig);
   renderer?.fitCity();
 });
 shell.speedSelect.addEventListener('change', () => {
   speed = Number(shell.speedSelect.value);
 });
-shell.selection.addEventListener('change', () => {
-  inspectedStopId = undefined;
-  selectedKey = shell.selection.value;
-  renderInspector(simulation.readFrame());
-});
-
 window.addEventListener(
   'pagehide',
   () => {
@@ -285,16 +342,17 @@ window.addEventListener(
 function applyPreset(preset: 'trip' | 'city'): void {
   currentPreset = preset;
   shell.presetSelect.value = preset;
-  inspectedStopId = undefined;
-  selectedKey = '';
+  selectedEntity = undefined;
   currentConfig =
     preset === 'city'
-      ? { seed: 23, residentCount: 200, busCount: 3, carCount: 50, stopCount: 6 }
-      : { seed: 23, residentCount: 16, busCount: 2, carCount: 15, stopCount: 4 };
+      ? { seed: 23, residentCount: 200, busCount: 3, carCount: 50, stopCount: 6, citySize: 6 }
+      : { seed: 23, residentCount: 16, busCount: 2, carCount: 15, stopCount: 4, citySize: 4 };
   shell.seedInput.value = String(currentConfig.seed);
   shell.residentCountInput.value = String(currentConfig.residentCount);
   shell.busCountInput.value = String(currentConfig.busCount);
   shell.carCountInput.value = String(currentConfig.carCount);
   shell.stopCountSelect.value = String(currentConfig.stopCount);
+  shell.citySizeSelect.value = String(currentConfig.citySize);
+  simulation.selectEntity(undefined);
   simulation.reset(currentConfig);
 }

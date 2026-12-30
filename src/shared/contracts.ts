@@ -35,6 +35,7 @@ export interface MapEdge {
 /** A curb-to-curb pedestrian crossing around a junction. */
 export interface CrosswalkRecord {
   readonly id: string;
+  readonly junctionNodeId: string;
   readonly from: Point2;
   readonly to: Point2;
   /** Length of the striped crossing along the street axis. */
@@ -61,13 +62,17 @@ export interface CityBlockRecord {
   readonly id: string;
   readonly center: Point2;
   readonly entranceNodeId: string;
+  readonly entranceNodeIds?: readonly string[];
   readonly footprint: Readonly<{ width: number; depth: number }>;
   readonly rotationY: number;
   readonly kind: 'housing' | 'work' | 'park';
+  readonly mergedFrom?: readonly string[];
 }
 
 /** Static city layout shared by simulation and renderer. */
 export interface CityMap {
+  readonly citySize: 4 | 6 | 8;
+  readonly seed?: number;
   readonly nodes: readonly MapNode[];
   readonly edges: readonly MapEdge[];
   readonly stops: readonly StopRecord[];
@@ -88,10 +93,13 @@ export interface CitySimulationConfig {
   readonly stopDwellSeconds?: number;
   readonly carCount?: number;
   readonly stopCount?: 4 | 6;
+  readonly citySize?: 4 | 6 | 8;
 }
 
 /** Kind of dynamic entity published to the renderer. */
-export type RenderEntityKind = 'resident' | 'bus' | 'car';
+export type RenderEntityKind = 'resident' | 'bus' | 'car' | 'stop';
+export type VehicleWaitReason =
+  'wait-right' | 'pedestrian' | 'downstream' | 'deadlock-release' | 'following';
 export type ResidentTripStage =
   | 'choosing'
   | 'walking-to-stop'
@@ -100,6 +108,7 @@ export type ResidentTripStage =
   | 'waiting'
   | 'riding'
   | 'walking-to-destination'
+  | 'inside-building'
   | 'arrived'
   | 'unreachable';
 
@@ -107,10 +116,13 @@ export type ResidentTripStage =
 export interface RenderEntityRecord {
   readonly id: number;
   readonly kind: RenderEntityKind;
+  readonly crowdRadius?: number;
+  readonly visible?: boolean;
   readonly previous: RenderPose;
   readonly current: RenderPose;
   readonly stage?: ResidentTripStage;
   readonly state?: string;
+  readonly waitReason?: VehicleWaitReason;
   readonly targetId?: string;
   readonly stopId?: string;
   readonly destinationId?: string;
@@ -133,8 +145,19 @@ export interface RenderEntityRecord {
   readonly selected?: boolean;
 }
 
+/** Read-only presentation snapshot for a transit stop. */
+export interface RenderStopRecord {
+  readonly id: number;
+  readonly stopId: string;
+  readonly name: string;
+  readonly position: RenderPose;
+  readonly platformPosition: RenderPose;
+  readonly selected: boolean;
+}
+
 /** Aggregate metrics for UI and debug views. */
 export interface CityStats {
+  readonly ecsEntities: number;
   readonly tick: number;
   readonly simulatedSeconds: number;
   readonly residents: number;
@@ -157,12 +180,37 @@ export interface CrosswalkStateRecord {
   readonly crossingCount: number;
 }
 
+/** Bounded debug route information for the currently selected entity. */
+export interface SelectedDebugRecord {
+  readonly id: number;
+  readonly kind: RenderEntityKind;
+  readonly status: string;
+  readonly targetId?: string;
+  readonly reason?: VehicleWaitReason;
+  readonly remainingPoints: readonly Point2[];
+}
+
+/** Inspector information for a selected stop. */
+export interface SelectedStopRecord {
+  readonly id: number;
+  readonly stopId: string;
+  readonly name: string;
+  readonly waitingCount: number;
+  readonly busesAtStop: readonly number[];
+  readonly approachingBusIds: readonly number[];
+  readonly position: RenderPose;
+  readonly platformPosition: RenderPose;
+}
+
 /** Renderer-facing state for one display frame. */
 export interface CityRenderFrame {
   readonly map: CityMap;
   readonly alpha: number;
   readonly entities: readonly RenderEntityRecord[];
+  readonly stops: readonly RenderStopRecord[];
+  readonly selectedStop?: SelectedStopRecord;
   readonly crossings: readonly CrosswalkStateRecord[];
+  readonly selectedDebug?: SelectedDebugRecord;
   readonly stats: CityStats;
 }
 
@@ -173,7 +221,7 @@ export interface CitySimulation {
   step(): void;
   reset(partialConfig?: Partial<CitySimulationConfig>): void;
   readFrame(): CityRenderFrame;
-  selectResident(id: number | undefined): void;
+  selectEntity(kind: RenderEntityKind | undefined, id?: number): void;
   dispose(): void;
 }
 
