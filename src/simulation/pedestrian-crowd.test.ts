@@ -8,6 +8,20 @@ import {
 } from './pedestrian-crowd';
 
 describe('pedestrian crowd helper', () => {
+  it('returns broad-phase candidates from overlapping cells after updates', () => {
+    const index = createPedestrianCrowdIndex(1);
+    index.add({ id: 1, position: { x: 0.1, y: 0.1 }, radius: 0.2 });
+    index.add({ id: 2, position: { x: 5, y: 5 }, radius: 0.2 });
+    index.add({ id: 3, position: { x: 10, y: 10 }, radius: 0.2 });
+    index.update(2, { x: -0.2, y: 0.2 });
+
+    const candidates = index.queryCandidates({ x: 0, y: 0 }, 0.5);
+    expect(candidates.map((member) => member.id).sort((left, right) => left - right)).toEqual([
+      1, 2,
+    ]);
+    expect(candidates.find((member) => member.id === 2)?.position).toEqual({ x: -0.2, y: 0.2 });
+  });
+
   it('resolves a same-seed crowd deterministically without corridor escape', () => {
     const resolveCrowd = (): Array<{ x: number; y: number }> => {
       const index = createPedestrianCrowdIndex(1.2);

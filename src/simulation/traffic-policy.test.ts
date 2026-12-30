@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
+import { referenceConstrainFollowerAdvance } from './test-fixtures/traffic-following-reference';
+
 import {
   arbitrateJunction,
   getPriorityYieldReason,
   constrainFollowerAdvance,
+  prepareTrafficPath,
   chooseRoadDestinationPlan,
   chooseNextRoadEdge,
   junctionPathsConflict,
   type JunctionIntent,
+  type TrafficPoint,
   type RoadGraphEdge,
 } from './traffic-policy';
 
@@ -231,6 +235,114 @@ describe('traffic policy', () => {
   });
 });
 
+describe('prepared traffic geometry', () => {
+  const routes: readonly (readonly TrafficPoint[])[] = [
+    [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+    ],
+    [
+      { x: 0, y: 0 },
+      { x: 3, y: 0 },
+      { x: 3, y: 4 },
+      { x: 8, y: 4 },
+    ],
+    [
+      { x: -2, y: 1 },
+      { x: 0.5, y: -0.75 },
+      { x: 3.25, y: 0.5 },
+      { x: 4.75, y: 3.125 },
+      { x: 7.5, y: 3.25 },
+    ],
+    [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+    ],
+    [
+      { x: 4, y: 1 },
+      { x: 1, y: 1 },
+      { x: 1, y: 5 },
+    ],
+    [{ x: 2, y: -1 }],
+  ];
+
+  it('precomputes segment deltas, lengths, directions, and cumulative distances', () => {
+    const prepared = prepareTrafficPath([
+      { x: 0, y: 0 },
+      { x: 3, y: 4 },
+      { x: 3, y: 8 },
+    ]);
+
+    expect(prepared.length).toBe(9);
+    expect(prepared.segments[1]).toEqual({
+      start: { x: 0, y: 0 },
+      end: { x: 3, y: 4 },
+      deltaX: 3,
+      deltaY: 4,
+      length: 5,
+      direction: { x: 0.6, y: 0.8 },
+      cumulativeStart: 0,
+    });
+    expect(prepared.segments[2]).toEqual({
+      start: { x: 3, y: 4 },
+      end: { x: 3, y: 8 },
+      deltaX: 0,
+      deltaY: 4,
+      length: 4,
+      direction: { x: 0, y: 1 },
+      cumulativeStart: 5,
+    });
+  });
+
+  it('matches the saved baseline exactly across straight, curved, turning, and zero-length routes', () => {
+    const moves = [0, 0.3, 0.55, 1.5, 3.8];
+    const halfLengths = [0.4, 0.8, 1.1];
+    const tolerances = [0.4, 0.85, 1.5];
+
+    for (const followerPath of routes) {
+      const preparedFollower = prepareTrafficPath(followerPath);
+      for (const leaderPath of routes) {
+        const preparedLeader = prepareTrafficPath(leaderPath);
+        for (const desiredMove of moves) {
+          for (const followerHalfLength of halfLengths) {
+            for (const leaderHalfLength of halfLengths) {
+              for (const laneTolerance of tolerances) {
+                const mergeApproachTolerance = 1.5;
+                const bodyGap = 0.55;
+                const expected = referenceConstrainFollowerAdvance(
+                  followerPath,
+                  leaderPath,
+                  desiredMove,
+                  followerHalfLength,
+                  leaderHalfLength,
+                  laneTolerance,
+                  mergeApproachTolerance,
+                  bodyGap,
+                );
+                const actual = constrainFollowerAdvance(
+                  followerPath,
+                  leaderPath,
+                  desiredMove,
+                  followerHalfLength,
+                  leaderHalfLength,
+                  laneTolerance,
+                  mergeApproachTolerance,
+                  bodyGap,
+                  preparedFollower,
+                  preparedLeader,
+                );
+
+                expect(actual).toBe(expected);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+});
 function intent(
   vehicleId: string,
   approachDirection: JunctionIntent['approachDirection'],

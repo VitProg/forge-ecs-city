@@ -13,6 +13,8 @@ if (!root) {
 }
 
 const shell = createAppShell(root);
+const cityTitle = root.querySelector<HTMLElement>('#city-title');
+const stopList = root.querySelector<HTMLElement>('#stop-list');
 const simulation = createCitySimulation({
   seed: 23,
   residentCount: 16,
@@ -29,6 +31,29 @@ let uiElapsed = 0;
 let animationFrame = 0;
 let selectedEntity: { readonly kind: RenderEntityKind; readonly id: number } | undefined;
 type CityPreset = 'trip' | 'city' | 'custom';
+let lastStatsHtml = '';
+let lastWorldInfoHtml = '';
+let lastInspectorHtml = '';
+let lastStopsHtml = '';
+let cachedMap: CityRenderFrame['map'] | undefined;
+let cachedWorldMetrics:
+  | { readonly roadSegments: number; readonly walkNodes: number; readonly physicalBlocks: number }
+  | undefined;
+
+const updateHtml = (element: HTMLElement, html: string, previous: string): string => {
+  if (html !== previous) {
+    element.innerHTML = html;
+    return html;
+  }
+  return previous;
+};
+
+const setInspector = (html: string, hidden: boolean): void => {
+  if (shell.inspectorPanel.hidden !== hidden) {
+    shell.inspectorPanel.hidden = hidden;
+  }
+  lastInspectorHtml = updateHtml(shell.inspector, html, lastInspectorHtml);
+};
 
 let currentPreset: CityPreset = 'trip';
 let currentConfig = {
@@ -44,40 +69,53 @@ shell.citySizeSelect.value = String(currentConfig.citySize);
 const renderStats = (frame: CityRenderFrame): void => {
   const { stats } = frame;
   const busLabel = stats.buses === 1 ? 'bus' : 'buses';
-  root.querySelector<HTMLElement>('#city-title')!.textContent =
-    `${frame.map.stops.length} stops. ${stats.buses} ${busLabel}. A day in motion.`;
-  shell.stats.innerHTML = `
+  const title = `${frame.map.stops.length} stops. ${stats.buses} ${busLabel}. A day in motion.`;
+  if (cityTitle?.textContent !== title) {
+    cityTitle!.textContent = title;
+  }
+  const html = `
     <div><strong>${stats.residents}</strong><span>residents</span></div>
     <div><strong>${stats.waitingResidents}</strong><span>in line</span></div>
     <div><strong>${stats.onboardResidents}</strong><span>on bus</span></div>
     <div><strong>${stats.completedTrips}</strong><span>arrived</span></div>
     <div><strong>${stats.cars}</strong><span>cars</span></div>
   `;
+  lastStatsHtml = updateHtml(shell.stats, html, lastStatsHtml);
 };
 
 const renderWorldInfo = (frame: CityRenderFrame): void => {
   const meshStats = renderer?.getSceneMeshStats();
-  const walkNodeIds = new Set<string>();
-  for (const edge of frame.map.edges) {
-    if (edge.mode === 'walk') {
-      walkNodeIds.add(edge.from);
-      walkNodeIds.add(edge.to);
+  if (cachedMap !== frame.map || !cachedWorldMetrics) {
+    const walkNodeIds = new Set<string>();
+    for (const edge of frame.map.edges) {
+      if (edge.mode === 'walk') {
+        walkNodeIds.add(edge.from);
+        walkNodeIds.add(edge.to);
+      }
     }
+    const mergedSourceIds = new Set(frame.map.blocks.flatMap((block) => block.mergedFrom ?? []));
+    const physicalBlocks = frame.map.blocks.filter(
+      (block) => block.mergedFrom?.length || !mergedSourceIds.has(block.id),
+    ).length;
+    cachedMap = frame.map;
+    cachedWorldMetrics = {
+      roadSegments: uniqueRoadSegments(frame.map).length,
+      walkNodes: walkNodeIds.size,
+      physicalBlocks,
+    };
   }
-  const mergedSourceIds = new Set(frame.map.blocks.flatMap((block) => block.mergedFrom ?? []));
-  const physicalBlocks = frame.map.blocks.filter(
-    (block) => block.mergedFrom?.length || !mergedSourceIds.has(block.id),
-  ).length;
+  const worldMetrics = cachedWorldMetrics;
   const ecsEntities = frame.stats.ecsEntities;
-  shell.worldInfo.innerHTML = `
+  const html = `
     <div><strong>${ecsEntities ?? '—'}</strong><span>ECS entities</span></div>
     <div><strong>${meshStats?.sceneMeshes ?? '—'}</strong><span>3D mesh objects</span></div>
     <div><strong>${meshStats?.visibleMeshes ?? '—'}</strong><span>Visible 3D meshes</span></div>
-    <div><strong>${uniqueRoadSegments(frame.map).length}</strong><span>Road segments</span></div>
-    <div><strong>${walkNodeIds.size}</strong><span>Walk graph nodes</span></div>
-    <div><strong>${physicalBlocks}</strong><span>City blocks</span></div>
+    <div><strong>${worldMetrics.roadSegments}</strong><span>Road segments</span></div>
+    <div><strong>${worldMetrics.walkNodes}</strong><span>Walk graph nodes</span></div>
+    <div><strong>${worldMetrics.physicalBlocks}</strong><span>City blocks</span></div>
     <div><strong>${frame.map.stops.length}</strong><span>Stops</span></div>
   `;
+  lastWorldInfoHtml = updateHtml(shell.worldInfo, html, lastWorldInfoHtml);
 };
 
 const entityLabel = (entity: RenderEntityRecord): string => {
@@ -120,8 +158,7 @@ const renderInspector = (frame: CityRenderFrame): void => {
     const stop = frame.selectedStop?.id === selectedEntity.id ? frame.selectedStop : undefined;
     if (!stop) {
       selectedEntity = undefined;
-      shell.inspectorPanel.hidden = true;
-      shell.inspector.innerHTML = '';
+      setInspector('', true);
       return;
     }
     const headingForBus = (id: number): string => {
@@ -138,8 +175,8 @@ const renderInspector = (frame: CityRenderFrame): void => {
         : ids
             .map((id) => `<span>Bus ${id} · heading ${headingForBus(id)} · ${status}</span>`)
             .join('');
-    shell.inspectorPanel.hidden = false;
-    shell.inspector.innerHTML = `
+    setInspector(
+      `
       <div class="inspector-name"><b>${stop.name}</b><span>bus stop</span></div>
       <dl>
         <div><dt>Stop ID</dt><dd>${stop.stopId}</dd></div>
@@ -150,7 +187,9 @@ const renderInspector = (frame: CityRenderFrame): void => {
         <div><dt>Position</dt><dd>${stop.position.x.toFixed(1)}, ${stop.position.z.toFixed(1)}</dd></div>
         <div><dt>Platform</dt><dd>${stop.platformPosition.x.toFixed(1)}, ${stop.platformPosition.z.toFixed(1)}</dd></div>
       </dl>
-    `;
+    `,
+      false,
+    );
     return;
   }
   const selected = selectedEntity
@@ -160,15 +199,14 @@ const renderInspector = (frame: CityRenderFrame): void => {
     : undefined;
   if (!selected) {
     selectedEntity = undefined;
-    shell.inspectorPanel.hidden = true;
-    shell.inspector.innerHTML = '';
+    setInspector('', true);
     return;
   }
   const debug = frame.selectedDebug;
-  shell.inspectorPanel.hidden = false;
   const target = selected.destinationId ?? selected.targetId ?? selected.stopId ?? '—';
   const waitReason = (selected as RenderEntityRecord & { readonly waitReason?: string }).waitReason;
-  shell.inspector.innerHTML = `
+  setInspector(
+    `
     <div class="inspector-name"><b>${entityLabel(selected)}</b><span>${selected.kind}</span></div>
     <dl>
       <div><dt>State</dt><dd>${statusLabel(selected.stage ?? selected.state ?? '—')}</dd></div>
@@ -181,15 +219,16 @@ const renderInspector = (frame: CityRenderFrame): void => {
       <div><dt>Occupancy</dt><dd>${selected.passengerCount ?? 0}${selected.capacity ? ` / ${selected.capacity}` : ''}</dd></div>
       ${selected.visible !== false && debug?.remainingPoints.length ? `<div class="inspector-route"><dt>Remaining path</dt><dd>${debug.remainingPoints.map((point) => `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`).join(' → ')}</dd></div>` : ''}
     </dl>
-  `;
+  `,
+    false,
+  );
 };
 
 const renderStops = (frame: CityRenderFrame): void => {
-  const stopList = root.querySelector<HTMLElement>('#stop-list');
   if (!stopList) {
     return;
   }
-  const existingButtons = [...stopList.querySelectorAll<HTMLElement>('.stop-chip')];
+  const existingButtons = Array.from(stopList.children) as HTMLElement[];
   const stopsMatch =
     existingButtons.length === frame.map.stops.length &&
     existingButtons.every((button, index) => button.dataset.stop === frame.map.stops[index]?.id);
@@ -197,18 +236,34 @@ const renderStops = (frame: CityRenderFrame): void => {
     stopList.innerHTML = frame.map.stops
       .map((stop) => `<div class="stop-chip" data-stop="${stop.id}"></div>`)
       .join('');
+    lastStopsHtml = '';
   }
 
-  for (const stop of frame.map.stops) {
-    const button = stopList.querySelector<HTMLElement>(`[data-stop="${stop.id}"]`);
-    if (!button) {
-      continue;
+  const waitingByStop = new Map<string, number>();
+  for (const entity of frame.entities) {
+    if (entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId !== undefined) {
+      waitingByStop.set(entity.stopId, (waitingByStop.get(entity.stopId) ?? 0) + 1);
     }
-    const waitingCount = frame.entities.filter(
-      (entity) =>
-        entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId === stop.id,
-    ).length;
-    button.innerHTML = `${stop.name}<span>${waitingCount} waiting · Stop ${stop.routeIndex + 1}</span>`;
+  }
+  let html = '';
+  for (const stop of frame.map.stops) {
+    const waitingCount = waitingByStop.get(stop.id) ?? 0;
+    html += `${stop.name}<span>${waitingCount} waiting · Stop ${stop.routeIndex + 1}</span>`;
+  }
+  if (html !== lastStopsHtml) {
+    const buttons = Array.from(stopList.children) as HTMLElement[];
+    for (let index = 0; index < frame.map.stops.length; index += 1) {
+      const button = buttons[index];
+      const stop = frame.map.stops[index];
+      if (button && stop) {
+        const waitingCount = waitingByStop.get(stop.id) ?? 0;
+        const buttonHtml = `${stop.name}<span>${waitingCount} waiting · Stop ${stop.routeIndex + 1}</span>`;
+        if (button.innerHTML !== buttonHtml) {
+          button.innerHTML = buttonHtml;
+        }
+      }
+    }
+    lastStopsHtml = html;
   }
 };
 

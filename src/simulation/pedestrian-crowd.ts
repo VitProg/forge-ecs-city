@@ -35,6 +35,8 @@ export interface PedestrianCrowdIndex {
   clear(): void;
   add(member: PedestrianCrowdMember): void;
   update(id: number, position: Point2): void;
+  /** Returns members in hash cells overlapping the requested search area. */
+  queryCandidates(point: Point2, searchRadius: number): readonly PedestrianCrowdMember[];
   resolve(request: PedestrianCrowdResolveRequest): Point2;
 }
 
@@ -105,6 +107,9 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
       }
       removeFromBucket(current);
       store({ ...current, position });
+    },
+    queryCandidates(point, searchRadius) {
+      return nearby(point, searchRadius);
     },
     resolve(request) {
       const deltaX = request.to.x - request.from.x;

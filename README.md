@@ -45,6 +45,8 @@ The CI workflow runs checks and uploads a Pages artifact without deploying it. A
 
 For the self-hosted static Nginx image and existing `web` Docker network, see [deploy/README.md](deploy/README.md). The root `Dockerfile` packages the `dist-primary/` artifact at `/demos/city/`, and `compose.yml` does not expose a host port.
 
+CPU profiling and optimization results are documented in [Performance measurements (Russian)](docs/PERFORMANCE.ru.md).
+
 ## Technology
 
 - [ForgeECS Core](https://www.npmjs.com/package/@forge-ecs/core) for the ECS simulation.

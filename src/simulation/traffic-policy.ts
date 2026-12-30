@@ -17,6 +17,48 @@ export interface TrafficPoint {
   readonly y: number;
 }
 
+export interface PreparedTrafficSegment {
+  readonly start: TrafficPoint;
+  readonly end: TrafficPoint;
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly length: number;
+  readonly direction: TrafficPoint;
+  readonly cumulativeStart: number;
+}
+
+export interface PreparedTrafficPath {
+  readonly points: readonly TrafficPoint[];
+  readonly segments: readonly (PreparedTrafficSegment | undefined)[];
+  readonly length: number;
+}
+
+/** Precomputes immutable segment geometry for repeated traffic-path queries. */
+export function prepareTrafficPath(points: readonly TrafficPoint[]): PreparedTrafficPath {
+  const segments: Array<PreparedTrafficSegment | undefined> = new Array(points.length);
+  let cumulativeLength = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    if (!start || !end) {
+      continue;
+    }
+    const deltaX = end.x - start.x;
+    const deltaY = end.y - start.y;
+    const length = Math.hypot(deltaX, deltaY);
+    segments[index] = {
+      start,
+      end,
+      deltaX,
+      deltaY,
+      length,
+      direction: length > 0 ? { x: deltaX / length, y: deltaY / length } : { x: 0, y: 0 },
+      cumulativeStart: cumulativeLength,
+    };
+    cumulativeLength += length;
+  }
+  return { points, segments, length: cumulativeLength };
+}
 export interface JunctionIntent {
   readonly vehicleId: string;
   readonly arrivalTick: number;
@@ -56,11 +98,15 @@ export function constrainFollowerAdvance(
   laneTolerance = 0.85,
   mergeApproachTolerance = 1.5,
   bodyGap = 0.55,
+  preparedFollowerPath?: PreparedTrafficPath,
+  preparedLeaderPath?: PreparedTrafficPath,
 ): number {
   if (followerPath.length < 2 || leaderPath.length === 0) {
     return desiredMove;
   }
-  const currentProjection = projectTrafficPoint(followerPath, leaderPath[0]!);
+  const followerGeometry = preparedFollowerPath ?? prepareTrafficPath(followerPath);
+  const leaderGeometry = preparedLeaderPath ?? prepareTrafficPath(leaderPath);
+  const currentProjection = projectTrafficPoint(followerGeometry, leaderPath[0]!);
   if (
     !currentProjection ||
     currentProjection.alongDistance <= 0.1 ||
@@ -69,11 +115,13 @@ export function constrainFollowerAdvance(
     return desiredMove;
   }
   const leaderFirstNext = leaderPath[1];
+  const leaderFirstSegment = leaderGeometry.segments[1];
   const leaderDirection = leaderFirstNext
-    ? normalizeTrafficVector(
+    ? (leaderFirstSegment?.direction ??
+      normalizeTrafficVector(
         leaderFirstNext.x - leaderPath[0]!.x,
         leaderFirstNext.y - leaderPath[0]!.y,
-      )
+      ))
     : currentProjection.direction;
   if (dotTraffic(currentProjection.direction, leaderDirection) < 0.2) {
     return desiredMove;
@@ -89,9 +137,14 @@ export function constrainFollowerAdvance(
     }
     const previousPoint = pointIndex > 0 ? leaderPath[pointIndex - 1] : undefined;
     if (previousPoint) {
-      leaderDistance += trafficDistance(previousPoint, leaderPoint);
+      const segment = leaderGeometry.segments[pointIndex];
+      if (segment) {
+        leaderDistance += segment.length;
+      } else {
+        leaderDistance += trafficDistance(previousPoint, leaderPoint);
+      }
     }
-    const projection = projectTrafficPoint(followerPath, leaderPoint);
+    const projection = projectTrafficPoint(followerGeometry, leaderPoint);
     if (
       !projection ||
       projection.alongDistance <= 0.1 ||
@@ -99,7 +152,7 @@ export function constrainFollowerAdvance(
     ) {
       continue;
     }
-    const direction = trafficDirectionAtDistance(leaderPath, leaderDistance);
+    const direction = trafficDirectionAtDistance(leaderGeometry, leaderDistance);
     if (dotTraffic(projection.direction, direction) < 0.7) {
       continue;
     }
@@ -112,47 +165,39 @@ export function constrainFollowerAdvance(
 }
 
 function projectTrafficPoint(
-  points: readonly TrafficPoint[],
+  path: PreparedTrafficPath,
   target: TrafficPoint,
 ): { alongDistance: number; lateralDistance: number; direction: TrafficPoint } | undefined {
-  let distanceFromStart = 0;
   let bestAlongDistance = 0;
   let bestLateralSquared = Number.POSITIVE_INFINITY;
   let bestDirection: TrafficPoint = { x: 0, y: 0 };
-  for (let index = 1; index < points.length; index += 1) {
-    const start = points[index - 1];
-    const end = points[index];
-    if (!start || !end) {
+  for (let index = 1; index < path.points.length; index += 1) {
+    const segment = path.segments[index];
+    if (!segment) {
       continue;
     }
-    const deltaX = end.x - start.x;
-    const deltaY = end.y - start.y;
-    const segmentLength = Math.hypot(deltaX, deltaY);
     const projection =
-      segmentLength > 0
+      segment.length > 0
         ? Math.max(
             0,
             Math.min(
               1,
-              ((target.x - start.x) * deltaX + (target.y - start.y) * deltaY) /
-                (segmentLength * segmentLength),
+              ((target.x - segment.start.x) * segment.deltaX +
+                (target.y - segment.start.y) * segment.deltaY) /
+                (segment.length * segment.length),
             ),
           )
         : 0;
-    const projectedX = start.x + deltaX * projection;
-    const projectedY = start.y + deltaY * projection;
+    const projectedX = segment.start.x + segment.deltaX * projection;
+    const projectedY = segment.start.y + segment.deltaY * projection;
     const offsetX = target.x - projectedX;
     const offsetY = target.y - projectedY;
     const lateralSquared = offsetX * offsetX + offsetY * offsetY;
     if (lateralSquared < bestLateralSquared) {
       bestLateralSquared = lateralSquared;
-      bestAlongDistance = distanceFromStart + segmentLength * projection;
-      bestDirection =
-        segmentLength > 0
-          ? { x: deltaX / segmentLength, y: deltaY / segmentLength }
-          : { x: 0, y: 0 };
+      bestAlongDistance = segment.cumulativeStart + segment.length * projection;
+      bestDirection = segment.direction;
     }
-    distanceFromStart += segmentLength;
   }
   return Number.isFinite(bestLateralSquared)
     ? {
@@ -164,21 +209,20 @@ function projectTrafficPoint(
 }
 
 function trafficDirectionAtDistance(
-  points: readonly TrafficPoint[],
+  path: PreparedTrafficPath,
   targetDistance: number,
 ): TrafficPoint {
-  let traversed = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const start = points[index - 1];
-    const end = points[index];
-    if (!start || !end) {
+  for (let index = 1; index < path.points.length; index += 1) {
+    const segment = path.segments[index];
+    if (!segment) {
       continue;
     }
-    const length = trafficDistance(start, end);
-    if (traversed + length >= targetDistance || index === points.length - 1) {
-      return normalizeTrafficVector(end.x - start.x, end.y - start.y);
+    if (
+      segment.cumulativeStart + segment.length >= targetDistance ||
+      index === path.points.length - 1
+    ) {
+      return segment.direction;
     }
-    traversed += length;
   }
   return { x: 0, y: 0 };
 }
