@@ -1,7 +1,7 @@
 import type { Point2 } from '../shared/contracts';
 
 const DEFAULT_RADIUS = 0.2;
-const LANE_BIAS = 0.12;
+const LANE_BIAS = 0.28;
 const FOLLOWING_GAP = 0.08;
 const MAX_LATERAL_ADJUSTMENT = 0.1;
 
@@ -116,18 +116,15 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
       if (!current) {
         return request.desiredPosition;
       }
-      const maximumMove = Math.max(0.02, request.maxMoveDistance ?? 0.12);
-      const preferredSide = stableHash(request.seed, request.id) % 2 === 0 ? -1 : 1;
-      const laneBias = preferredSide * Math.min(LANE_BIAS, maximumLateral);
+      const maximumMove = Math.max(0, request.maxMoveDistance ?? 0.12);
+      const laneBias = Math.min(LANE_BIAS, maximumLateral);
       const currentDelta = {
         x: current.x - request.from.x,
         y: current.y - request.from.y,
       };
-      const currentAlong = clamp(
-        currentDelta.x * tangent.x + currentDelta.y * tangent.y,
-        0,
-        pathLength,
-      );
+      // Preserve the short approach behind a new edge when turning around a graph corner.
+      // Clamping it to zero would require a jump larger than this tick's movement budget.
+      const currentAlong = currentDelta.x * tangent.x + currentDelta.y * tangent.y;
       const currentLateral = clamp(
         currentDelta.x * normal.x + currentDelta.y * normal.y,
         -maximumLateral,
@@ -161,7 +158,7 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
         clamp(currentLateral + lateralStep, -maximumLateral, maximumLateral),
         clamp(currentLateral - lateralStep, -maximumLateral, maximumLateral),
       ]);
-      const minAlong = Math.max(0, currentAlong - 0.02);
+      const minAlong = currentAlong - 0.02;
       const maxAlong = Math.min(pathLength, currentAlong + maximumMove);
       const targetAlong = clamp(desiredAlong, minAlong, maxAlong);
       const alongTargets = uniqueValues([
@@ -169,8 +166,21 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
         clamp(targetAlong - maximumMove * 0.5, minAlong, maxAlong),
         currentAlong,
       ]);
+      const wantsForward = targetAlong > currentAlong + 0.00001;
+      const currentClearance = neighbors.reduce(
+        (minimum, neighbor) =>
+          Math.min(
+            minimum,
+            pointDistance(current, neighbor.position) -
+              request.radius -
+              neighbor.radius -
+              FOLLOWING_GAP,
+          ),
+        Number.POSITIVE_INFINITY,
+      );
       let bestCost = Number.POSITIVE_INFINITY;
-
+      let escapeClearance = currentClearance;
+      let escapePosition: Point2 | undefined;
       let bestPosition: Point2 | undefined;
       for (const along of alongTargets) {
         for (const lateral of lateralTargets) {
@@ -179,9 +189,12 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
             continue;
           }
           let collides = false;
+          let nearestClearance = Number.POSITIVE_INFINITY;
           for (const neighbor of neighbors) {
             const separation = pointDistance(candidate, neighbor.position);
-            if (separation < request.radius + neighbor.radius + FOLLOWING_GAP) {
+            const requiredSeparation = request.radius + neighbor.radius + FOLLOWING_GAP;
+            nearestClearance = Math.min(nearestClearance, separation - requiredSeparation);
+            if (separation < requiredSeparation) {
               collides = true;
               break;
             }
@@ -189,11 +202,22 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
           if (collides) {
             continue;
           }
+          if (wantsForward && along <= currentAlong + 0.00001) {
+            // Make room around a stationary obstacle instead of preferring an endless hold.
+            if (along >= currentAlong - 0.00001 && nearestClearance > escapeClearance + 0.00001) {
+              escapeClearance = nearestClearance;
+              escapePosition = candidate;
+            }
+            continue;
+          }
           const cost =
             pointDistance(candidate, request.desiredPosition) * 0.25 +
             pointDistance(candidate, current) * 0.18 +
-            Math.abs(lateral - currentLateral) * 2.5 +
-            Math.abs(along - targetAlong) * 0.12;
+            Math.abs(lateral - currentLateral) * 0.2 +
+            Math.abs(lateral - laneBias) * 0.7 +
+            Math.abs(along - targetAlong) * 0.12 -
+            Math.max(0, along - currentAlong) * 2 -
+            Math.min(0.25, Math.max(0, nearestClearance)) * 2;
           if (cost < bestCost) {
             bestPosition = candidate;
             bestCost = cost;
@@ -201,7 +225,7 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
         }
       }
 
-      return bestPosition ?? current;
+      return bestPosition ?? escapePosition ?? current;
     },
   };
 }

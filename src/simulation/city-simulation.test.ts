@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCitySimulation } from './city-simulation';
+import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
 
 describe('city simulation', () => {
@@ -471,7 +472,7 @@ describe('city simulation', () => {
     simulation.dispose();
   });
 
-  it('keeps the seeded crosswalk scene live without entering occupied junctions', () => {
+  it('keeps the seeded crosswalk scene live without overlapping occupied crossings', () => {
     const simulation = createCitySimulation({
       seed: 23,
       residentCount: 16,
@@ -502,16 +503,6 @@ describe('city simulation', () => {
           )
           .filter((junctionId): junctionId is string => junctionId !== undefined),
       );
-      const occupiedJunctions = new Set(
-        frame.entities
-          .filter(
-            (entity) =>
-              (entity.kind === 'car' || entity.kind === 'bus') &&
-              entity.insideJunction &&
-              entity.junctionId,
-          )
-          .map((entity) => entity.junctionId),
-      );
 
       for (const crossing of frame.crossings) {
         if (crossing.phase !== 'crossing') {
@@ -521,7 +512,23 @@ describe('city simulation', () => {
         const crosswalk = frame.map.crosswalks.find((entry) => entry.id === crossing.crosswalkId);
 
         expect(crosswalk).toBeDefined();
-        expect(occupiedJunctions.has(crosswalk?.junctionNodeId)).toBe(false);
+        if (!crosswalk) {
+          throw new Error('Missing occupied crossing');
+        }
+        for (const vehicle of frame.entities) {
+          if (vehicle.kind !== 'car' && vehicle.kind !== 'bus') {
+            continue;
+          }
+          expect(
+            vehicleOverlapsCrosswalk(
+              { x: vehicle.current.x, y: vehicle.current.z },
+              { x: Math.cos(vehicle.current.rotationY), y: -Math.sin(vehicle.current.rotationY) },
+              vehicle.kind === 'bus' ? 1.1 : 0.8,
+              crosswalk,
+            ),
+            'vehicle ' + vehicle.id + ' over occupied ' + crosswalk.id,
+          ).toBe(false);
+        }
       }
 
       for (const car of frame.entities.filter((entity) => entity.kind === 'car')) {
@@ -556,7 +563,8 @@ describe('city simulation', () => {
       }).length;
 
     expect(carsMoved).toBeGreaterThan(10);
-    expect(maximumClearRightWait).toBeLessThan(180);
+    // The configured emergency recovery budget is thirty simulation seconds at 30 Hz.
+    expect(maximumClearRightWait).toBeLessThan(30 * 30);
     expect(finalFrame.stats.completedTrips).toBeGreaterThan(0);
     simulation.dispose();
   }, 20_000);

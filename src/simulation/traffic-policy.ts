@@ -357,10 +357,11 @@ export function junctionPathsConflict(first: JunctionIntent, second: JunctionInt
 function samplePath(intent: JunctionIntent): Array<readonly [number, number]> {
   const approach = DIRECTION_VECTORS[intent.approachDirection];
   const exit = DIRECTION_VECTORS[intent.exitDirection];
-  const startX = -approach[0];
-  const startY = -approach[1];
-  const endX = exit[0];
-  const endY = exit[1];
+  const lane = 0.56 / 2.4;
+  const startX = -approach[0] - approach[1] * lane;
+  const startY = -approach[1] + approach[0] * lane;
+  const endX = exit[0] - exit[1] * lane;
+  const endY = exit[1] + exit[0] * lane;
   const controlOneX = startX + approach[0] * 0.72;
   const controlOneY = startY + approach[1] * 0.72;
   const controlTwoX = endX - exit[0] * 0.72;
@@ -449,21 +450,34 @@ function isApproachOnRight(
 ): boolean {
   const egoIndex = DIRECTIONS.indexOf(egoApproach);
   const otherIndex = DIRECTIONS.indexOf(otherApproach);
-  return (egoIndex + DIRECTIONS.length - 1) % DIRECTIONS.length === otherIndex;
+  return (egoIndex + 1) % DIRECTIONS.length === otherIndex;
+}
+
+/** Explains a real priority conflict using the approaching road and the selected turn. */
+export function getPriorityYieldReason(
+  candidate: JunctionIntent,
+  other: JunctionIntent,
+): 'wait-right' | 'oncoming' | undefined {
+  if (candidate.vehicleId === other.vehicleId || !junctionPathsConflict(candidate, other)) {
+    return undefined;
+  }
+  const index = DIRECTIONS.indexOf(candidate.approachDirection);
+  const otherIndex = DIRECTIONS.indexOf(other.approachDirection);
+  const isLeftTurn = candidate.exitDirection === DIRECTIONS[(index + 1) % DIRECTIONS.length];
+  const oncomingHasPriority =
+    isOpposite(candidate.approachDirection, other.approachDirection) &&
+    (other.exitDirection === other.approachDirection ||
+      other.exitDirection === DIRECTIONS[(otherIndex + DIRECTIONS.length - 1) % DIRECTIONS.length]);
+  if (isLeftTurn && oncomingHasPriority) {
+    return 'oncoming';
+  }
+  return isApproachOnRight(candidate.approachDirection, other.approachDirection)
+    ? 'wait-right'
+    : undefined;
 }
 
 function mustYieldTo(candidate: JunctionIntent, other: JunctionIntent): boolean {
-  const candidateDirectionIndex = DIRECTIONS.indexOf(candidate.approachDirection);
-  const leftDirection =
-    DIRECTIONS[(candidateDirectionIndex + DIRECTIONS.length - 1) % DIRECTIONS.length];
-  const isLeftTurn = candidate.exitDirection === leftDirection;
-  const otherIsOncomingStraight =
-    isOpposite(candidate.approachDirection, other.approachDirection) &&
-    other.exitDirection === other.approachDirection;
-  if (isLeftTurn && otherIsOncomingStraight) {
-    return true;
-  }
-  return isApproachOnRight(candidate.approachDirection, other.approachDirection);
+  return getPriorityYieldReason(candidate, other) !== undefined;
 }
 
 function isOpposite(first: CardinalDirection, second: CardinalDirection): boolean {

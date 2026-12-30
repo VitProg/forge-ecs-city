@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   arbitrateJunction,
+  getPriorityYieldReason,
   constrainFollowerAdvance,
   chooseRoadDestinationPlan,
   chooseNextRoadEdge,
@@ -101,7 +102,7 @@ describe('traffic policy', () => {
 
   it('gives way to a conflicting vehicle approaching from the right', () => {
     const north = intent('north', 'north', 'north', 0);
-    const fromRight = intent('right', 'west', 'west', 1);
+    const fromRight = intent('right', 'east', 'east', 1);
 
     expect(junctionPathsConflict(north, fromRight)).toBe(true);
     expect(decisionFor(arbitrateJunction([north, fromRight]), 'right').action).toBe('enter');
@@ -109,10 +110,10 @@ describe('traffic policy', () => {
   });
 
   it.each([
-    ['east', 'north'],
-    ['south', 'east'],
-    ['west', 'south'],
-    ['north', 'west'],
+    ['east', 'south'],
+    ['south', 'west'],
+    ['west', 'north'],
+    ['north', 'east'],
   ] as const)('uses the right-hand approach basis for %s-bound traffic', (ego, fromRight) => {
     const egoVehicle = intent(`ego-${ego}`, ego, ego, 1);
     const rightVehicle = intent(`right-${fromRight}`, fromRight, fromRight, 4);
@@ -121,6 +122,16 @@ describe('traffic policy', () => {
     expect(junctionPathsConflict(egoVehicle, rightVehicle)).toBe(true);
     expect(decisionFor(decisions, `right-${fromRight}`).action).toBe('enter');
     expect(decisionFor(decisions, `ego-${ego}`).action).toBe('yield');
+  });
+
+  it('allows independent right turns even when the other approach is physically on the right', () => {
+    const first = intent('first', 'north', 'west', 0);
+    const second = intent('second', 'east', 'north', 1);
+    expect(junctionPathsConflict(first, second)).toBe(false);
+    expect(getPriorityYieldReason(first, second)).toBeUndefined();
+    const decisions = arbitrateJunction([first, second]);
+    expect(decisionFor(decisions, 'first').action).toBe('enter');
+    expect(decisionFor(decisions, 'second').action).toBe('enter');
   });
 
   it('does not grant both sides of any sampled conflicting movement pair', () => {
@@ -151,7 +162,7 @@ describe('traffic policy', () => {
   });
 
   it('lets an oncoming straight vehicle proceed before a conflicting left turn', () => {
-    const leftTurn = intent('left-turn', 'north', 'west', 1);
+    const leftTurn = intent('left-turn', 'north', 'east', 1);
     const oncomingStraight = intent('oncoming-straight', 'south', 'south', 4);
     const decisions = arbitrateJunction([leftTurn, oncomingStraight]);
 
@@ -213,7 +224,10 @@ describe('traffic policy', () => {
     expect(decisionFor(decisions, 'opposite-straight').action).toBe('enter');
 
     const afterRearClear = arbitrateJunction([conflicting, unrelated]);
-    expect(decisionFor(afterRearClear, 'crossing-path').action).toBe('enter');
+    expect(decisionFor(afterRearClear, 'crossing-path').action).toBe('yield');
+    expect(decisionFor(afterRearClear, 'opposite-straight').action).toBe('enter');
+    const afterRightHandTraffic = arbitrateJunction([conflicting]);
+    expect(decisionFor(afterRightHandTraffic, 'crossing-path').action).toBe('enter');
   });
 });
 

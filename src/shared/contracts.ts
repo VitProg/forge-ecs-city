@@ -99,7 +99,13 @@ export interface CitySimulationConfig {
 /** Kind of dynamic entity published to the renderer. */
 export type RenderEntityKind = 'resident' | 'bus' | 'car' | 'stop';
 export type VehicleWaitReason =
-  'wait-right' | 'pedestrian' | 'downstream' | 'deadlock-release' | 'following';
+  | 'wait-right'
+  | 'oncoming'
+  | 'junction-occupied'
+  | 'pedestrian'
+  | 'downstream'
+  | 'deadlock-release'
+  | 'following';
 export type ResidentTripStage =
   | 'choosing'
   | 'walking-to-stop'

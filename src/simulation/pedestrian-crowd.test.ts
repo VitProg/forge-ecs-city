@@ -82,6 +82,80 @@ describe('pedestrian crowd helper', () => {
     }
   });
 
+  it('lets opposing residents pass in a corridor with room for two bodies', () => {
+    const index = createPedestrianCrowdIndex();
+    let positions = [
+      { x: 4, y: 0 },
+      { x: 6, y: 0 },
+    ];
+    const directions = [1, -1];
+    let passed = false;
+
+    for (let tick = 0; tick < 100; tick++) {
+      index.clear();
+      for (let resident = 0; resident < 2; resident++) {
+        index.add({ id: resident + 1, position: positions[resident]!, radius: 0.2 });
+      }
+      const next = positions.map((position, resident) => {
+        const from = resident === 0 ? { x: 0, y: 0 } : { x: 10, y: 0 };
+        const to = resident === 0 ? { x: 10, y: 0 } : { x: 0, y: 0 };
+        const desired = {
+          x: position.x + directions[resident]! * 0.1,
+          y: position.y,
+        };
+        const resolved = index.resolve({
+          id: resident + 1,
+          from,
+          to,
+          desiredPosition: desired,
+          radius: 0.2,
+          corridorHalfWidth: 0.72,
+          maxMoveDistance: 0.1,
+          seed: 33,
+        });
+        index.update(resident + 1, resolved);
+        return resolved;
+      });
+      const spacing = Math.hypot(next[0]!.x - next[1]!.x, next[0]!.y - next[1]!.y);
+      expect(spacing).toBeGreaterThanOrEqual(0.479);
+      expect(
+        Math.hypot(next[0]!.x - positions[0]!.x, next[0]!.y - positions[0]!.y),
+      ).toBeLessThanOrEqual(0.1001);
+      expect(
+        Math.hypot(next[1]!.x - positions[1]!.x, next[1]!.y - positions[1]!.y),
+      ).toBeLessThanOrEqual(0.1001);
+      positions = next;
+      if (positions[0]!.x > positions[1]!.x) {
+        passed = true;
+        break;
+      }
+    }
+
+    expect(passed, JSON.stringify(positions)).toBe(true);
+  });
+
+  it('continues around a graph corner without jumping to the next edge origin', () => {
+    const index = createPedestrianCrowdIndex();
+    let position = { x: 1.48, y: 4 };
+    for (let tick = 0; tick < 20; tick++) {
+      index.clear();
+      index.add({ id: 21, position, radius: 0.2 });
+      const next = index.resolve({
+        id: 21,
+        from: { x: 1.6, y: 4 },
+        to: { x: 3, y: 4 },
+        desiredPosition: { x: Math.max(1.6, position.x) + 0.05, y: 4 },
+        radius: 0.2,
+        corridorHalfWidth: 0.72,
+        maxMoveDistance: 0.05,
+        seed: 23,
+      });
+      expect(Math.hypot(next.x - position.x, next.y - position.y)).toBeLessThanOrEqual(0.0501);
+      position = next;
+    }
+    expect(position.x).toBeGreaterThan(1.8);
+  });
+
   it('keeps queue allocations stable and reuses a released slot', () => {
     const slots = new PedestrianQueueSlots();
     expect(slots.acquire('stop-a', 10)).toBe(0);
@@ -115,7 +189,7 @@ describe('pedestrian crowd helper', () => {
     }
 
     expect(position.x).toBeCloseTo(2, 8);
-    expect(Math.abs(position.y)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(position.y)).toBeCloseTo(0.28, 8);
   });
 
   it('places queue positions along the supplied sidewalk tangent within its clear run', () => {

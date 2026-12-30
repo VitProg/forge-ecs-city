@@ -14,6 +14,7 @@ import {
 import { Application } from 'pixi.js';
 
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
+import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
 import {
   crosswalkStripeCount,
   crosswalkStripeRotation,
@@ -81,7 +82,6 @@ const WHEEL = new CylinderGeometry({
   radialSegments: 10,
 });
 const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
-const MAX_CAMERA_DISTANCE = 180;
 
 interface VehicleModelNodes {
   readonly root: Container3D;
@@ -1430,11 +1430,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       pointerGesture = 'pinch';
       const nextGap = pointerGap(pointers);
       if (pinchDistance !== undefined) {
-        distance = clamp(
-          distance * (pinchDistance / Math.max(1, nextGap)),
-          10,
-          MAX_CAMERA_DISTANCE,
-        );
+        distance = pinchZoomDistance(distance, pinchDistance, nextGap);
       }
       const nextMidpoint = pointerMidpoint();
       if (gestureMidpoint) {
@@ -1469,7 +1465,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     clickStart = undefined;
   };
   const wheel = (event: WheelEvent): void => {
-    distance = clamp(distance * Math.exp(event.deltaY * 0.001), 10, MAX_CAMERA_DISTANCE);
+    distance = wheelZoomDistance(distance, event.deltaY);
     event.preventDefault();
   };
   const contextMenu = (event: MouseEvent): void => {

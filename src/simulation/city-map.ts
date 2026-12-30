@@ -712,7 +712,7 @@ function addCrosswalk(
     junctionNodeId,
     from: from.position,
     to: to.position,
-    width: 2.8,
+    width: 0.9,
     orientation: horizontal ? 'horizontal' : 'vertical',
   });
   addWalkPair(edges, from, to, id);
