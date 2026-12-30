@@ -1,15 +1,13 @@
-import {
-  all,
-  component,
-  createSystem,
-  createWorld,
-  F32,
-  numericComponent,
-  relation,
-  tag,
-  type Entity,
-  type World,
-} from '@forge-ecs/core';
+import { Position, PreviousPosition } from '../features/movement/components/position';
+import { NodeData } from '../features/city-map/components/node-data';
+import { ResidentData } from '../features/pedestrians/components/resident-data';
+import { TravelUtility } from '../features/pedestrians/components/travel-utility';
+import { ResidentTag } from '../features/pedestrians/tags/resident-tag';
+import type { TravelMode, ResidentPurpose, ResidentStage } from '../features/pedestrians/contracts';
+import { BusData } from '../features/transit/components/bus-data';
+import { CarData } from '../features/traffic/components/car-data';
+import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relations';
+import { all, createFeature, createWorld, type Entity, type World } from '@forge-ecs/core';
 import {
   createUtilityAI,
   defineUtilityAction,
@@ -60,8 +58,6 @@ import {
   type JunctionIntent,
 } from './traffic-policy';
 
-const Position = numericComponent({ x: F32, y: F32 });
-const PreviousPosition = numericComponent({ x: F32, y: F32 });
 const CAR_HALF_LENGTH = 0.8;
 const CAR_TURN_ENTRY_DISTANCE = 1.8;
 const CAR_TURN_EXIT_DISTANCE = 2.4;
@@ -76,98 +72,6 @@ const TRAFFIC_LANE_MATCH_TOLERANCE = 0.85;
 const TRAFFIC_MERGE_APPROACH_TOLERANCE = 1.5;
 const TRAFFIC_BODY_GAP = 0.55;
 const TRAFFIC_RECOVERY_BODY_GAP = 0.05;
-const ResidentTag = tag();
-const TravelUtility = component(() => ({ walkScore: 0, busScore: 0 }));
-const NodeData = component(() => ({ key: '', kind: 'sidewalk' as string }));
-const ResidentData = component(() => ({
-  speedMultiplier: 1,
-  rotationY: 0,
-  previousRotationY: 0,
-  currentNodeId: '',
-  nextWalkNodeId: '',
-  homeNodeId: '',
-  workNodeId: '',
-  parkNodeId: '',
-  destinationNodeId: '',
-  originStopNodeId: '',
-  targetNodeId: '',
-  travelMode: 'bus' as TravelMode,
-  currentPurpose: 'home' as ResidentPurpose,
-  tripIntent: 'work' as ResidentPurpose,
-  originStopIndex: 0,
-  destinationStopIndex: 1,
-  stage: 'walking-to-stop' as ResidentStage,
-  crosswalkId: '',
-  curbWaitRemaining: 0,
-  resumeStage: 'walking-to-stop' as 'walking-to-stop' | 'walking-to-destination',
-  queueSequence: 0,
-  tripCount: 0,
-  transitBoardings: 0,
-  transitAlightings: 0,
-  completedTransitTrips: 0,
-  currentTripOnBus: false,
-  currentTripAlighted: false,
-  arrivalDelay: 0,
-  buildingDwellRemaining: 0,
-}));
-const BusData = component(() => ({
-  routeIndex: 0,
-  nextRouteIndex: 1,
-  edgeProgress: 0,
-  dwellRemaining: 0,
-  atStop: true,
-  yielding: false,
-  waitReason: undefined as VehicleWaitReason | undefined,
-  deadlockReleaseTick: -1,
-  rotationY: 0,
-  previousRotationY: 0,
-  arrivalTick: -1,
-  stallSinceTick: -1,
-  reservationNodeId: '',
-  reservationGranted: false,
-  reservationApproach: 'north' as CardinalDirection,
-  reservationExit: 'north' as CardinalDirection,
-  reservationDistance: 0,
-  insideJunction: false,
-}));
-const CarData = component(() => ({
-  speedMultiplier: 1,
-  roadEdgeId: '',
-  nextRoadEdgeId: '',
-  previousNodeId: '',
-  edgeProgress: 0,
-  lane: 0,
-  stopped: false,
-  yielding: false,
-  waitReason: undefined as VehicleWaitReason | undefined,
-  deadlockReleaseTick: -1,
-  arrivalTick: -1,
-  stallSinceTick: -1,
-  reservationNodeId: '',
-  reservationGranted: false,
-  reservationApproach: 'north' as CardinalDirection,
-  reservationExit: 'north' as CardinalDirection,
-  insideJunction: false,
-  turnProgress: -1,
-  rotationY: 0,
-  previousRotationY: 0,
-}));
-const WaitingAt = relation({ onTargetDelete: 'remove' });
-const OnBus = relation({ many: true, onTargetDelete: 'remove' });
-
-type ResidentStage =
-  | 'choosing'
-  | 'walking-to-stop'
-  | 'curb-wait'
-  | 'crossing'
-  | 'waiting'
-  | 'riding'
-  | 'walking-to-destination'
-  | 'arrived'
-  | 'inside-building'
-  | 'unreachable';
-type TravelMode = 'walk' | 'bus';
-type ResidentPurpose = 'home' | 'work' | 'park';
 type SimulationWorld = World;
 type SimEntity = Entity;
 
@@ -735,22 +639,48 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       carsMoved: 0,
     };
 
-    ecs.systems.addUpdate(
-      createSystem<
-        SimulationContext,
-        {
-          createContext(): SimulationContext;
-          update(current: SimulationContext, dt: number, currentWorld: SimulationWorld): void;
-        }
-      >({
-        createContext() {
-          return runtimeContext;
-        },
-        update(current, dt, currentWorld) {
-          updateSimulation(current, dt, currentWorld, map);
-        },
-      }),
-    );
+    // Each runtime owns its temporary decisions; no state is shared between worlds.
+    let junctionDecisions: ReturnType<typeof resolveJunctionTraffic> = new Map();
+    const SimulationFeature = createFeature({
+      registerSystems(currentWorld) {
+        currentWorld.systems.addUpdate(() => {
+          runtimeContext.tick++;
+          runtimeContext.trafficPaths.clear();
+        }, 0);
+        currentWorld.systems.addUpdate((dt, current) => {
+          updateWaitWatchdogs(runtimeContext, map, dt, current);
+        }, 10);
+        currentWorld.systems.addUpdate((_dt, current) => {
+          copyCurrentPositions(current);
+        }, 20);
+        currentWorld.systems.addUpdate((dt, current) => {
+          moveResidents(runtimeContext, current, map, dt);
+        }, 30);
+        currentWorld.systems.addUpdate(() => {
+          refreshCrossingOccupancy(runtimeContext);
+        }, 40);
+        currentWorld.systems.addUpdate(() => {
+          junctionDecisions = resolveJunctionTraffic(runtimeContext, map);
+        }, 50);
+        currentWorld.systems.addUpdate((dt, current) => {
+          moveBuses(runtimeContext, current, map, dt, junctionDecisions);
+        }, 60);
+        currentWorld.systems.addUpdate((_dt, current) => {
+          syncPassengersToBuses(runtimeContext, current);
+          runtimeContext.trafficPaths.clear();
+        }, 70);
+        currentWorld.systems.addUpdate((dt, current) => {
+          moveCars(runtimeContext, current, map, dt, junctionDecisions);
+        }, 80);
+        currentWorld.systems.addUpdate((dt, current) => {
+          processBusStops(runtimeContext, current, map, dt);
+        }, 90);
+        currentWorld.systems.addUpdate(() => {
+          syncResidentSpatialIndex(runtimeContext);
+        }, 100);
+      },
+    });
+    ecs.addFeature(SimulationFeature);
     ecs.initialize();
 
     for (const resident of residentEntities) {
@@ -878,28 +808,6 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
   }
 
   return api;
-}
-
-/** Advances all transit and resident stages in stable entity-id order. */
-function updateSimulation(
-  context: SimulationContext,
-  dt: number,
-  world: SimulationWorld,
-  map: CityMap,
-): void {
-  context.tick++;
-  context.trafficPaths.clear();
-  updateWaitWatchdogs(context, map, dt, world);
-  copyCurrentPositions(world);
-  moveResidents(context, world, map, dt);
-  refreshCrossingOccupancy(context);
-  const junctionDecisions = resolveJunctionTraffic(context, map);
-  moveBuses(context, world, map, dt, junctionDecisions);
-  syncPassengersToBuses(context, world);
-  context.trafficPaths.clear();
-  moveCars(context, world, map, dt, junctionDecisions);
-  processBusStops(context, world, map, dt);
-  syncResidentSpatialIndex(context);
 }
 
 /** Observes route progress rather than position jitter when timing emergency recovery. */
