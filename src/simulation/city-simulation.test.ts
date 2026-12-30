@@ -450,7 +450,7 @@ describe('city simulation', () => {
             left.current.z - right.current.z,
           );
           expect(separation).toBeGreaterThanOrEqual(
-            (left.crowdRadius ?? 0.2) + (right.crowdRadius ?? 0.2) - 0.02,
+            ((left.crowdRadius ?? 0.2) + (right.crowdRadius ?? 0.2) + 0.08) / 1.5 - 0.001,
           );
         }
       }
@@ -1017,3 +1017,19 @@ describe('city simulation', () => {
     simulation.dispose();
   });
 });
+
+it('creates all two hundred residents in the reported six-by-six busy city', () => {
+  const simulation = createCitySimulation({
+    seed: 23,
+    residentCount: 200,
+    busCount: 3,
+    carCount: 50,
+    stopCount: 6,
+    citySize: 6,
+  });
+  const frame = simulation.readFrame();
+  expect(frame.stats.residents).toBe(200);
+  expect(frame.entities.filter((entity) => entity.kind === 'resident')).toHaveLength(200);
+  expect(frame.entities.some((entity) => entity.kind === 'resident' && entity.visible)).toBe(true);
+  simulation.dispose();
+}, 30000);

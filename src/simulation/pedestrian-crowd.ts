@@ -3,6 +3,7 @@ import type { Point2 } from '../shared/contracts';
 const DEFAULT_RADIUS = 0.2;
 const LANE_BIAS = 0.28;
 const FOLLOWING_GAP = 0.08;
+const CROWD_DENSITY = 1.5;
 const MAX_LATERAL_ADJUSTMENT = 0.1;
 
 /** A resident currently indexed for local pedestrian separation. */
@@ -21,6 +22,10 @@ export interface PedestrianCrowdResolveRequest {
   readonly radius: number;
   readonly corridorHalfWidth: number;
   readonly seed: number;
+  /** Preferred side relative to this corridor, including reverse queue corridors. */
+  readonly laneOffset?: number;
+  /** Allows a bounded retreat while clearing a prolonged local deadlock. */
+  readonly recovering?: boolean;
   /** Maximum distance this resident may move during the current simulation step. */
   readonly maxMoveDistance?: number;
 }
@@ -117,7 +122,7 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
         return request.desiredPosition;
       }
       const maximumMove = Math.max(0, request.maxMoveDistance ?? 0.12);
-      const laneBias = Math.min(LANE_BIAS, maximumLateral);
+      const laneBias = clamp(request.laneOffset ?? LANE_BIAS, -maximumLateral, maximumLateral);
       const currentDelta = {
         x: current.x - request.from.x,
         y: current.y - request.from.y,
@@ -125,11 +130,8 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
       // Preserve the short approach behind a new edge when turning around a graph corner.
       // Clamping it to zero would require a jump larger than this tick's movement budget.
       const currentAlong = currentDelta.x * tangent.x + currentDelta.y * tangent.y;
-      const currentLateral = clamp(
-        currentDelta.x * normal.x + currentDelta.y * normal.y,
-        -maximumLateral,
-        maximumLateral,
-      );
+      const currentLateral = currentDelta.x * normal.x + currentDelta.y * normal.y;
+      const transitionLateral = Math.max(maximumLateral, Math.abs(currentLateral));
       const desiredDelta = {
         x: request.desiredPosition.x - request.from.x,
         y: request.desiredPosition.y - request.from.y,
@@ -149,22 +151,28 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
       const neighbors = nearby(current, searchRadius)
         .filter((member) => member.id !== request.id)
         .sort((left, right) => left.id - right.id);
-      const lateralStep = Math.min(MAX_LATERAL_ADJUSTMENT, maximumMove);
+      const lateralStep = Math.min(MAX_LATERAL_ADJUSTMENT, maximumMove * 0.5);
       const lateralTowardPreferred =
         currentLateral + clamp(desiredLateral - currentLateral, -lateralStep, lateralStep);
       const lateralTargets = uniqueValues([
         currentLateral,
         lateralTowardPreferred,
-        clamp(currentLateral + lateralStep, -maximumLateral, maximumLateral),
-        clamp(currentLateral - lateralStep, -maximumLateral, maximumLateral),
+        clamp(currentLateral + lateralStep, -transitionLateral, transitionLateral),
+        clamp(currentLateral - lateralStep, -transitionLateral, transitionLateral),
       ]);
-      const minAlong = currentAlong - 0.02;
+      const minAlong = currentAlong - (request.recovering ? maximumMove : 0.02);
       const maxAlong = Math.min(pathLength, currentAlong + maximumMove);
       const targetAlong = clamp(desiredAlong, minAlong, maxAlong);
       const alongTargets = uniqueValues([
         targetAlong,
+        Math.min(
+          targetAlong,
+          currentAlong +
+            Math.sqrt(Math.max(0, maximumMove * maximumMove - lateralStep * lateralStep)),
+        ),
         clamp(targetAlong - maximumMove * 0.5, minAlong, maxAlong),
         currentAlong,
+        ...(request.recovering ? [minAlong] : []),
       ]);
       const wantsForward = targetAlong > currentAlong + 0.00001;
       const currentClearance = neighbors.reduce(
@@ -172,18 +180,22 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
           Math.min(
             minimum,
             pointDistance(current, neighbor.position) -
-              request.radius -
-              neighbor.radius -
-              FOLLOWING_GAP,
+              pedestrianSeparation(request.radius, neighbor.radius),
           ),
         Number.POSITIVE_INFINITY,
       );
       let bestCost = Number.POSITIVE_INFINITY;
-      let escapeClearance = currentClearance;
+      let escapeCost = Number.POSITIVE_INFINITY;
       let escapePosition: Point2 | undefined;
       let bestPosition: Point2 | undefined;
       for (const along of alongTargets) {
         for (const lateral of lateralTargets) {
+          if (
+            Math.abs(currentLateral) > maximumLateral + 0.0001 &&
+            Math.abs(lateral) >= Math.abs(currentLateral) - 0.00001
+          ) {
+            continue;
+          }
           const candidate = pointOnCorridor(request.from, tangent, normal, along, lateral);
           if (pointDistance(candidate, current) > maximumMove + 0.0001) {
             continue;
@@ -192,8 +204,18 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
           let nearestClearance = Number.POSITIVE_INFINITY;
           for (const neighbor of neighbors) {
             const separation = pointDistance(candidate, neighbor.position);
-            const requiredSeparation = request.radius + neighbor.radius + FOLLOWING_GAP;
-            nearestClearance = Math.min(nearestClearance, separation - requiredSeparation);
+            const preferredSeparation = pedestrianSeparation(request.radius, neighbor.radius);
+            const currentSeparation = pointDistance(current, neighbor.position);
+            // A recovery can use the actual square-body footprint without intersecting bodies.
+            // Restore personal space gradually if a previous recovery compressed this pair.
+            const requiredSeparation =
+              request.recovering || currentSeparation < preferredSeparation - 0.0001
+                ? Math.min(
+                    preferredSeparation,
+                    (request.radius + neighbor.radius) * Math.SQRT1_2 + 0.005,
+                  )
+                : preferredSeparation;
+            nearestClearance = Math.min(nearestClearance, separation - preferredSeparation);
             if (separation < requiredSeparation) {
               collides = true;
               break;
@@ -204,8 +226,19 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
           }
           if (wantsForward && along <= currentAlong + 0.00001) {
             // Make room around a stationary obstacle instead of preferring an endless hold.
-            if (along >= currentAlong - 0.00001 && nearestClearance > escapeClearance + 0.00001) {
-              escapeClearance = nearestClearance;
+            const rejoinsLane =
+              Math.abs(lateral - laneBias) < Math.abs(currentLateral - laneBias) - 0.00001;
+            const improvesClearance = nearestClearance > currentClearance + 0.00001;
+            const canRetreat = request.recovering && along < currentAlong - 0.00001;
+            const candidateEscapeCost =
+              Math.abs(lateral - laneBias) +
+              Math.max(0, currentAlong - along) * 0.25 -
+              Math.min(1, Math.max(0, nearestClearance));
+            if (
+              (rejoinsLane || improvesClearance || canRetreat) &&
+              candidateEscapeCost < escapeCost
+            ) {
+              escapeCost = candidateEscapeCost;
               escapePosition = candidate;
             }
             continue;
@@ -234,6 +267,11 @@ export function createPedestrianCrowdIndex(cellSize = 1.5): PedestrianCrowdIndex
 export function pedestrianRadius(seed: number, id: number): number {
   const hash = stableHash(seed, id);
   return 0.18 + (hash / 0xffffffff) * 0.04;
+}
+
+/** Minimum center spacing for the visible pedestrian footprint and personal gap. */
+export function pedestrianSeparation(firstRadius: number, secondRadius: number): number {
+  return (firstRadius + secondRadius + FOLLOWING_GAP) / CROWD_DENSITY;
 }
 
 /** Tracks deterministic reusable queue slot indices per stop. */
@@ -291,7 +329,7 @@ export function queueSlotPosition(
   if (tangentLength < 0.0001) {
     return undefined;
   }
-  const offset = slotIndex * (Math.max(radius, 0.22) * 2 + FOLLOWING_GAP);
+  const offset = slotIndex * pedestrianSeparation(Math.max(radius, 0.22), Math.max(radius, 0.22));
   if (offset > maxDistance) {
     return undefined;
   }

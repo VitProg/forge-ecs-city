@@ -31,7 +31,7 @@ describe('initial resident placement', () => {
           visible[left]!.position.y - visible[right]!.position.y,
         );
         expect(distance).toBeGreaterThanOrEqual(
-          visible[left]!.radius + visible[right]!.radius + 0.079,
+          (visible[left]!.radius + visible[right]!.radius + 0.079) / 1.5,
         );
       }
     }

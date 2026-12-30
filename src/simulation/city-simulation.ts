@@ -22,6 +22,7 @@ import {
   createPedestrianCrowdIndex,
   PedestrianQueueSlots,
   pedestrianRadius,
+  pedestrianSeparation,
   queueSlotPosition,
   type PedestrianCrowdIndex,
 } from './pedestrian-crowd';
@@ -1022,6 +1023,9 @@ function moveResidents(
       from: anchor,
       to: queueEnd,
       desiredPosition: slotPosition,
+      // Queue corridors point backwards; keep the waiting line on its outgoing side.
+      laneOffset: -0.28,
+      recovering: context.waitWatchdog.isRecovering(entity.id),
       radius,
       corridorHalfWidth: 0.72,
       maxMoveDistance: context.runtime.residentWalkSpeed * resident.speedMultiplier * dt,
@@ -1182,6 +1186,7 @@ function moveResidents(
       from: fromNode.position,
       to: nextNode.position,
       desiredPosition,
+      recovering: context.waitWatchdog.isRecovering(entity.id),
       radius,
       corridorHalfWidth: 0.72,
       maxMoveDistance: context.runtime.residentWalkSpeed * resident.speedMultiplier * dt,
@@ -3451,7 +3456,7 @@ function findSafeWalkExitPosition(
         }
         return (
           distance(candidate, other.read(Position)) >=
-          radius + pedestrianRadius(context.runtime.seed, other.id) + 0.08
+          pedestrianSeparation(radius, pedestrianRadius(context.runtime.seed, other.id))
         );
       });
       if (hasClearance) {

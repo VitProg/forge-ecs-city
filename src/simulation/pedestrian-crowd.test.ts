@@ -77,7 +77,7 @@ describe('pedestrian crowd helper', () => {
         return resolved;
       });
       const spacing = Math.hypot(next[0]!.x - next[1]!.x, next[0]!.y - next[1]!.y);
-      expect(spacing).toBeGreaterThanOrEqual(0.479);
+      expect(spacing).toBeGreaterThanOrEqual(0.319);
       positions = next;
     }
   });
@@ -117,7 +117,7 @@ describe('pedestrian crowd helper', () => {
         return resolved;
       });
       const spacing = Math.hypot(next[0]!.x - next[1]!.x, next[0]!.y - next[1]!.y);
-      expect(spacing).toBeGreaterThanOrEqual(0.479);
+      expect(spacing).toBeGreaterThanOrEqual(0.319);
       expect(
         Math.hypot(next[0]!.x - positions[0]!.x, next[0]!.y - positions[0]!.y),
       ).toBeLessThanOrEqual(0.1001);
@@ -198,7 +198,8 @@ describe('pedestrian crowd helper', () => {
     const second = queueSlotPosition(platform, { x: 1, y: 0 }, 1, 0.2, 2);
     const overflow = queueSlotPosition(platform, { x: 1, y: 0 }, 6, 0.2, 2);
     expect(first).toEqual(platform);
-    expect(second).toEqual({ x: 3.48, y: 3 });
+    expect(second?.x).toBeCloseTo(4 - 0.52 / 1.5);
+    expect(second?.y).toBe(3);
     expect(overflow).toBeUndefined();
   });
 
@@ -208,4 +209,89 @@ describe('pedestrian crowd helper', () => {
     expect(pedestrianRadius(11, 42)).toBeLessThanOrEqual(0.22);
     expect(pedestrianRadius(11, 42)).not.toBe(pedestrianRadius(12, 42));
   });
+});
+
+it('rejoins a new corner corridor gradually when the incoming offset is outside it', () => {
+  const crowd = createPedestrianCrowdIndex();
+  let position = { x: 1.0, y: 4 };
+  for (let tick = 0; tick < 30; tick++) {
+    crowd.clear();
+    crowd.add({ id: 1, position, radius: 0.2 });
+    const next = crowd.resolve({
+      id: 1,
+      from: { x: 1.6, y: 4 },
+      to: { x: 1.6, y: 6 },
+      desiredPosition: { x: 1.6, y: position.y + 0.05 },
+      radius: 0.2,
+      corridorHalfWidth: 0.72,
+      maxMoveDistance: 0.05,
+      seed: 1,
+    });
+    expect(Math.hypot(next.x - position.x, next.y - position.y)).toBeLessThanOrEqual(0.0501);
+    position = next;
+  }
+  expect(position.y).toBeGreaterThan(4.5);
+  expect(position.x).toBeGreaterThan(1.05);
+});
+
+it('keeps a reverse waiting queue clear of the incoming crossing lane', () => {
+  const crowd = createPedestrianCrowdIndex();
+  let waiting = { x: 0, y: 0.28 };
+  let crossing = { x: -0.5, y: 0.28 };
+  for (let tick = 0; tick < 40; tick++) {
+    crowd.clear();
+    crowd.add({ id: 1, position: waiting, radius: 0.2 });
+    crowd.add({ id: 2, position: crossing, radius: 0.2 });
+    waiting = crowd.resolve({
+      id: 1,
+      from: { x: 0, y: 0 },
+      to: { x: 2, y: 0 },
+      desiredPosition: { x: 0, y: 0 },
+      laneOffset: -0.28,
+      radius: 0.2,
+      corridorHalfWidth: 0.72,
+      maxMoveDistance: 0.05,
+      seed: 1,
+    });
+    crowd.update(1, waiting);
+    crossing = crowd.resolve({
+      id: 2,
+      from: { x: -3, y: 0 },
+      to: { x: 0, y: 0 },
+      desiredPosition: { x: Math.min(0, crossing.x + 0.05), y: 0 },
+      radius: 0.2,
+      corridorHalfWidth: 0.72,
+      maxMoveDistance: 0.05,
+      seed: 1,
+    });
+    expect(Math.hypot(waiting.x - crossing.x, waiting.y - crossing.y)).toBeGreaterThanOrEqual(
+      0.319,
+    );
+  }
+  expect(waiting.y).toBeLessThan(-0.2);
+  expect(crossing.x).toBeGreaterThan(-0.05);
+});
+
+it('clears a compressed corner after recovery without intersecting the visible bodies', () => {
+  const crowd = createPedestrianCrowdIndex();
+  const obstacle = { x: -0.14, y: 0.295 };
+  const current = { x: 0, y: 0 };
+  crowd.add({ id: 1, position: current, radius: 0.2 });
+  crowd.add({ id: 2, position: obstacle, radius: 0.2 });
+  const next = crowd.resolve({
+    id: 1,
+    from: { x: 2, y: 0 },
+    to: { x: -2, y: 0 },
+    desiredPosition: { x: -0.05, y: 0 },
+    radius: 0.2,
+    corridorHalfWidth: 0.72,
+    maxMoveDistance: 0.05,
+    recovering: true,
+    seed: 1,
+  });
+  expect(next.x).toBeLessThan(-0.02);
+  expect(Math.hypot(next.x - obstacle.x, next.y - obstacle.y)).toBeGreaterThanOrEqual(
+    0.4 * Math.SQRT1_2 + 0.0049,
+  );
+  expect(Math.hypot(next.x, next.y)).toBeLessThanOrEqual(0.0501);
 });

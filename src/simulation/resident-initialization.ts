@@ -1,5 +1,5 @@
 import type { CityMap, MapEdge, MapNode, Point2 } from '../shared/contracts';
-import { pedestrianRadius, queueSlotPosition } from './pedestrian-crowd';
+import { pedestrianRadius, pedestrianSeparation, queueSlotPosition } from './pedestrian-crowd';
 
 export type InitialResidentStage = 'walking' | 'waiting' | 'riding' | 'inside-building';
 
@@ -380,7 +380,7 @@ function hasClearance(
   occupied: readonly OccupiedPoint[],
 ): boolean {
   return occupied.every(
-    (other) => distance(position, other.position) >= radius + other.radius + 0.08,
+    (other) => distance(position, other.position) >= pedestrianSeparation(radius, other.radius),
   );
 }
 

@@ -116,3 +116,15 @@ describe('parameterized city map', () => {
     }
   });
 });
+
+it.each([4, 6, 8] as const)(
+  'keeps housing and workplaces when central parks occupy downtown in a %s-block city',
+  (size) => {
+    for (const seed of [0, 1, 2, 3, 23]) {
+      const map = createFixedCityMap(6, size, seed);
+      expect(map.blocks.some((block) => block.kind === 'housing')).toBe(true);
+      expect(map.blocks.some((block) => block.kind === 'work')).toBe(true);
+      expect(map.blocks.some((block) => block.kind === 'park')).toBe(true);
+    }
+  },
+);

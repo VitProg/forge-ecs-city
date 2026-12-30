@@ -26,7 +26,7 @@ export function createWaitWatchdog(timeoutSeconds = 30, recoverySeconds = 3): Wa
         return;
       }
       existing.recoverySeconds = Math.max(0, existing.recoverySeconds - dt);
-      if (existing.marker !== marker || progress > existing.bestProgress + 0.0001) {
+      if (existing.marker !== marker || progress > existing.bestProgress + 0.05) {
         existing.marker = marker;
         existing.bestProgress = progress;
         existing.waitingSeconds = 0;

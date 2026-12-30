@@ -33,3 +33,12 @@ describe('thirty-second route watchdog', () => {
     expect(watchdog.isRecovering(1)).toBe(false);
   });
 });
+
+it('does not restart the thirty-second timer for sub-centimeter creeping', () => {
+  const watchdog = createWaitWatchdog();
+  watchdog.observe(9, 'crowded-crossing', 0, 0);
+  for (let second = 1; second <= 30; second++) {
+    watchdog.observe(9, 'crowded-crossing', second * 0.001, 1);
+  }
+  expect(watchdog.isRecovering(9)).toBe(true);
+});

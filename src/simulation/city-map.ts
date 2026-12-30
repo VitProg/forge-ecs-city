@@ -275,6 +275,25 @@ export function createFixedCityMap(
     }
   }
 
+  // A central merged park may occupy every original downtown cell.
+  // Keep nearby workplaces so every map can create complete resident journeys.
+  if (!blocks.some((block) => block.kind === 'work')) {
+    const workplaces = blocks
+      .map((block, index) => ({ block, index }))
+      .filter(({ block }) => block.kind === 'housing')
+      .sort((left, right) => {
+        return (
+          Math.hypot(left.block.center.x, left.block.center.y) -
+            Math.hypot(right.block.center.x, right.block.center.y) ||
+          left.block.id.localeCompare(right.block.id)
+        );
+      })
+      .slice(0, 4);
+    for (const { block, index } of workplaces) {
+      blocks[index] = { ...block, kind: 'work' };
+    }
+  }
+
   return {
     citySize,
     seed,
