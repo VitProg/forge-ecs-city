@@ -77,7 +77,9 @@ describe('resumable city map generation', () => {
 
   it('supports render-phase limits, cancel, restart, and single result consumption', () => {
     const world = createWorld();
-    world.features.add(createCityMapGenerationFeature({ maxOperationsPerFrame: 5 }));
+    world.features.add(
+      createCityMapGenerationFeature({ maxOperationsPerFrame: 5, now: fixedClock }),
+    );
     world.initialize();
     const context = getCityMapGenerationContext(world);
     const firstRequestId = context.start({ stopCount: 4, citySize: 8, seed: 1 });
@@ -112,8 +114,12 @@ describe('resumable city map generation', () => {
   it('keeps task state isolated between worlds', () => {
     const firstWorld = createWorld();
     const secondWorld = createWorld();
-    firstWorld.features.add(createCityMapGenerationFeature({ maxOperationsPerFrame: 3 }));
-    secondWorld.features.add(createCityMapGenerationFeature({ maxOperationsPerFrame: 7 }));
+    firstWorld.features.add(
+      createCityMapGenerationFeature({ maxOperationsPerFrame: 3, now: fixedClock }),
+    );
+    secondWorld.features.add(
+      createCityMapGenerationFeature({ maxOperationsPerFrame: 7, now: fixedClock }),
+    );
     firstWorld.initialize();
     secondWorld.initialize();
 
@@ -191,4 +197,9 @@ function checksum(value: string): string {
   }
 
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+// Quota checks must not depend on the speed or load of the test machine.
+function fixedClock(): number {
+  return 0;
 }
