@@ -12,7 +12,13 @@ if (!root) {
 }
 
 const shell = createAppShell(root);
-const simulation = createCitySimulation({ seed: 23, residentCount: 16, busCount: 1, stopCount: 4 });
+const simulation = createCitySimulation({
+  seed: 23,
+  residentCount: 16,
+  busCount: 2,
+  carCount: 15,
+  stopCount: 4,
+});
 const UI_INTERVAL_SECONDS = 0.18;
 let renderer: Awaited<ReturnType<typeof createCityRenderer>> | undefined;
 let running = true;
@@ -28,8 +34,8 @@ let currentPreset: CityPreset = 'trip';
 let currentConfig = {
   seed: 23,
   residentCount: 16,
-  busCount: 1,
-  carCount: 0,
+  busCount: 2,
+  carCount: 15,
   stopCount: 4 as 4 | 6,
 };
 
@@ -57,11 +63,13 @@ const renderInspector = (frame: CityRenderFrame): void => {
   if (inspectedStopId) {
     const stop = frame.map.stops.find((record) => record.id === inspectedStopId);
     if (stop) {
+      const crossing = frame.crossings.find((record) => record.crosswalkId === stop.crosswalkId);
       shell.inspector.innerHTML = `
         <div class="inspector-name"><b>${stop.name}</b><span>bus stop</span></div>
         <dl><div><dt>Route order</dt><dd>${stop.routeIndex + 1} of ${frame.map.stops.length}</dd></div>
           <div><dt>Waiting line</dt><dd>${frame.entities.filter((entity) => entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId === stop.id).length} residents</dd></div>
-          <div><dt>Platform node</dt><dd>${stop.nodeId}</dd></div></dl>
+          <div><dt>Platform node</dt><dd>${stop.platformNodeId}</dd></div>
+          ${crossing ? `<div><dt>Crosswalk</dt><dd>${crossing.phase} · ${crossing.waitingCount} waiting · ${crossing.crossingCount} crossing</dd></div>` : ''}</dl>
       `;
       return;
     }
@@ -108,6 +116,8 @@ const renderInspector = (frame: CityRenderFrame): void => {
     <div class="inspector-name"><b>${entityLabel(selected)}</b><span>${selected.kind}</span></div>
     <dl>
       <div><dt>Trip stage</dt><dd>${selected.stage ?? selected.state ?? '—'}</dd></div>
+      ${selected.stage === 'curb-wait' ? '<div><dt>Right of way</dt><dd>Waiting for a safe gap</dd></div>' : ''}
+      ${selected.kind !== 'resident' && selected.state === 'yielding' ? '<div><dt>Right of way</dt><dd>Yielding</dd></div>' : ''}
       <div><dt>Travel mode</dt><dd>${selected.travelMode ?? '—'}</dd></div>
       <div><dt>Target</dt><dd>${target}</dd></div>
       <div><dt>Route point</dt><dd>${selected.routeIndex ?? '—'}</dd></div>
@@ -280,7 +290,7 @@ function applyPreset(preset: 'trip' | 'city'): void {
   currentConfig =
     preset === 'city'
       ? { seed: 23, residentCount: 200, busCount: 3, carCount: 50, stopCount: 6 }
-      : { seed: 23, residentCount: 16, busCount: 1, carCount: 0, stopCount: 4 };
+      : { seed: 23, residentCount: 16, busCount: 2, carCount: 15, stopCount: 4 };
   shell.seedInput.value = String(currentConfig.seed);
   shell.residentCountInput.value = String(currentConfig.residentCount);
   shell.busCountInput.value = String(currentConfig.busCount);

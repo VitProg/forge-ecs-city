@@ -2,7 +2,9 @@
 
 ForgeECS City is an interactive 3D transit simulation built with the published ForgeECS packages, PixiJS, and PixiJS 3D. A deterministic city map connects homes, workplaces, parks, sidewalks, crossings, bus stops, and roads. Residents choose between walking and riding the bus, wait in FIFO lines, board within vehicle capacity, and walk to their destinations after alighting.
 
-The map has a 4 × 4 block layout with varied housing and downtown buildings, two park spaces, a road grid, traffic signals, cars, and a loop bus route. The first-trip preset uses 4 stops, 1 bus, and 16 residents. The busy-city preset uses 6 stops, 3 buses, 200 residents, and 50 cars. Custom controls support seed, resident, bus, car, and stop counts.
+The map has a 4 × 4 block layout with varied housing and downtown buildings, two park spaces, a road grid, cars, marked pedestrian crossings, and a loop bus route. The first-trip preset uses 4 stops, 2 buses, 16 residents, and 15 cars. The busy-city preset uses 6 stops, 3 buses, 200 residents, and 50 cars. Custom controls support seed, resident, bus, car, and stop counts.
+
+Junctions have no traffic lights. Cars and buses use right-hand priority, left turns give way to oncoming straight traffic, and vehicles yield to pedestrians at crossings. Pedestrians pause at the curb while they wait for a safe gap.
 
 ## Controls
 

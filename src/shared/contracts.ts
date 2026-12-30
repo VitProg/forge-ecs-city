@@ -27,6 +27,19 @@ export interface MapEdge {
   readonly mode: 'walk' | 'bus' | 'road';
   readonly laneOffset?: number;
   readonly laneWidth?: number;
+  /** Optional ordered intermediate points for a vehicle route around corners. */
+  readonly via?: readonly Point2[];
+  readonly crosswalkId?: string;
+}
+
+/** A curb-to-curb pedestrian crossing around a junction. */
+export interface CrosswalkRecord {
+  readonly id: string;
+  readonly from: Point2;
+  readonly to: Point2;
+  /** Length of the striped crossing along the street axis. */
+  readonly width: number;
+  readonly orientation: 'horizontal' | 'vertical';
 }
 
 /** A transit platform and its nearby pedestrian graph node. */
@@ -40,15 +53,7 @@ export interface StopRecord {
   readonly position: Point2;
   readonly platformPosition: Point2;
   readonly routeIndex: number;
-}
-
-/** Fixed signal timing at a road junction. */
-export interface TrafficSignalRecord {
-  readonly id: string;
-  readonly nodeId: string;
-  readonly cycleSeconds: number;
-  readonly greenSeconds: number;
-  readonly offsetSeconds: number;
+  readonly crosswalkId?: string;
 }
 
 /** A buildable city block and the pedestrian graph entrance beside it. */
@@ -66,7 +71,7 @@ export interface CityMap {
   readonly nodes: readonly MapNode[];
   readonly edges: readonly MapEdge[];
   readonly stops: readonly StopRecord[];
-  readonly signals: readonly TrafficSignalRecord[];
+  readonly crosswalks: readonly CrosswalkRecord[];
   readonly blocks: readonly CityBlockRecord[];
   readonly bounds: Readonly<{ minX: number; minY: number; maxX: number; maxY: number }>;
 }
@@ -90,6 +95,8 @@ export type RenderEntityKind = 'resident' | 'bus' | 'car';
 export type ResidentTripStage =
   | 'choosing'
   | 'walking-to-stop'
+  | 'curb-wait'
+  | 'crossing'
   | 'waiting'
   | 'riding'
   | 'walking-to-destination'
@@ -108,6 +115,13 @@ export interface RenderEntityRecord {
   readonly stopId?: string;
   readonly destinationId?: string;
   readonly routeIndex?: number;
+  readonly roadEdgeId?: string;
+  readonly nextRoadEdgeId?: string;
+  readonly previousNodeId?: string;
+  readonly junctionId?: string;
+  readonly junctionApproach?: 'north' | 'east' | 'south' | 'west';
+  readonly junctionExit?: 'north' | 'east' | 'south' | 'west';
+  readonly insideJunction?: boolean;
   readonly queueSequence?: number;
   readonly completedTrips?: number;
   readonly transitBoardings?: number;
@@ -135,11 +149,20 @@ export interface CityStats {
   readonly totalCapacity: number;
 }
 
+/** Dynamic pedestrian phase and occupancy for one marked crossing. */
+export interface CrosswalkStateRecord {
+  readonly crosswalkId: string;
+  readonly phase: 'clear' | 'curb-wait' | 'crossing';
+  readonly waitingCount: number;
+  readonly crossingCount: number;
+}
+
 /** Renderer-facing state for one display frame. */
 export interface CityRenderFrame {
   readonly map: CityMap;
   readonly alpha: number;
   readonly entities: readonly RenderEntityRecord[];
+  readonly crossings: readonly CrosswalkStateRecord[];
   readonly stats: CityStats;
 }
 

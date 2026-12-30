@@ -1,35 +1,33 @@
 import type {
   CityBlockRecord,
   CityMap,
+  CrosswalkRecord,
   MapEdge,
   MapNode,
   Point2,
   StopRecord,
-  TrafficSignalRecord,
 } from '../shared/contracts';
 
 const ROAD_COORDINATES = [-16, -8, 0, 8, 16] as const;
 const BLOCK_COORDINATES = [-12, -4, 4, 12] as const;
 const BLOCK_FOOTPRINT = { width: 4, depth: 4 } as const;
 const STOP_LAYOUT = [
-  { id: 'stop-southwest', name: 'Southwest Terminal', x: -8, y: -8 },
-  { id: 'stop-south', name: 'South Promenade', x: 0, y: -8 },
-  { id: 'stop-southeast', name: 'East Market', x: 8, y: -8 },
-  { id: 'stop-northeast', name: 'North Square', x: 8, y: 8 },
-  { id: 'stop-north', name: 'North Promenade', x: 0, y: 8 },
-  { id: 'stop-northwest', name: 'West Park', x: -8, y: 8 },
+  { id: 'stop-southwest', name: 'Southwest Terminal', distance: 20.8, base: false },
+  { id: 'stop-south', name: 'South Promenade', distance: 28.4, base: true },
+  { id: 'stop-east', name: 'East Market', distance: 60.4, base: true },
+  { id: 'stop-northeast', name: 'North Square', distance: 84.8, base: false },
+  { id: 'stop-north', name: 'North Promenade', distance: 92.4, base: true },
+  { id: 'stop-northwest', name: 'West Park', distance: 124.4, base: true },
 ] as const;
 
 /** Creates a walkable four-by-four grid with a four- or six-stop loop. */
 export function createFixedCityMap(stopCount: 4 | 6 = 6): CityMap {
   const routeLayout: readonly (typeof STOP_LAYOUT)[number][] =
-    stopCount === 4
-      ? STOP_LAYOUT.filter((stop) => Math.abs(stop.x) === 8 && Math.abs(stop.y) === 8)
-      : STOP_LAYOUT;
+    stopCount === 4 ? STOP_LAYOUT.filter((stop) => stop.base) : STOP_LAYOUT;
   const nodes: MapNode[] = [];
   const edges: MapEdge[] = [];
   const stops: StopRecord[] = [];
-  const signals: TrafficSignalRecord[] = [];
+  const crosswalks: CrosswalkRecord[] = [];
   const blocks: CityBlockRecord[] = [];
 
   for (let yIndex = 0; yIndex < ROAD_COORDINATES.length; yIndex++) {
@@ -41,33 +39,32 @@ export function createFixedCityMap(stopCount: 4 | 6 = 6): CityMap {
         continue;
       }
 
-      const stopIndex = routeLayout.findIndex((stop) => stop.x === x && stop.y === y);
       nodes.push({
         id: `junction-${xIndex}-${yIndex}`,
         position: { x, y },
-        kind: stopIndex >= 0 ? 'stop' : 'road',
+        kind: 'road',
       });
     }
   }
 
   for (let yIndex = 0; yIndex < ROAD_COORDINATES.length; yIndex++) {
     for (let xIndex = 0; xIndex < ROAD_COORDINATES.length; xIndex++) {
-      const current = nodeAt(xIndex, yIndex, routeLayout);
+      const current = nodeAt(xIndex, yIndex);
 
       if (!current) {
         continue;
       }
 
       if (xIndex + 1 < ROAD_COORDINATES.length) {
-        addRoadPair(edges, current, nodeAt(xIndex + 1, yIndex, routeLayout));
+        addRoadPair(edges, current, nodeAt(xIndex + 1, yIndex));
       }
       if (yIndex + 1 < ROAD_COORDINATES.length) {
-        addRoadPair(edges, current, nodeAt(xIndex, yIndex + 1, routeLayout));
+        addRoadPair(edges, current, nodeAt(xIndex, yIndex + 1));
       }
     }
   }
 
-  addSidewalkGraph(nodes, edges);
+  addSidewalkGraph(nodes, edges, crosswalks);
 
   for (let index = 0; index < routeLayout.length; index++) {
     const layout = routeLayout[index];
@@ -76,45 +73,46 @@ export function createFixedCityMap(stopCount: 4 | 6 = 6): CityMap {
       continue;
     }
 
-    const nodeXIndex = ROAD_COORDINATES.indexOf(layout.x);
-    const nodeYIndex = ROAD_COORDINATES.indexOf(layout.y);
-    const nodeId = `junction-${nodeXIndex}-${nodeYIndex}`;
-    const sideX = layout.x === 0 ? 1 : Math.sign(layout.x);
-    const sideY = Math.sign(layout.y);
-    const platformNodeId = sidewalkCornerId(nodeXIndex, nodeYIndex, sideX, sideY);
-    const platformNode = nodes.find((node) => node.id === platformNodeId);
+    const position = loopPosition(layout.distance);
+    const platformPosition = rightCurbPosition(layout.distance);
+    const nodeId = `bus-stop-${layout.id}`;
+    const platformNodeId = `platform-${layout.id}`;
+    const platformNode: MapNode = {
+      id: platformNodeId,
+      position: platformPosition,
+      kind: 'sidewalk',
+    };
+    const nextJunction = nextLoopJunction(layout.distance);
+    const crosswalkId = `crosswalk-${nextJunction.xIndex}-${nextJunction.yIndex}-${approachSide(layout.distance)}`;
     const next = routeLayout[(index + 1) % routeLayout.length];
 
-    if (!platformNode) {
+    if (!next) {
       continue;
     }
+
+    nodes.push({ id: nodeId, position, kind: 'stop' });
+    nodes.push(platformNode);
+    connectPlatformToCurb(nodes, edges, platformNode);
 
     stops.push({
       id: layout.id,
       name: layout.name,
       nodeId,
       platformNodeId,
-      position: { x: layout.x, y: layout.y },
-      platformPosition: platformNode.position,
+      position,
+      platformPosition,
       routeIndex: index,
+      crosswalkId,
     });
-    signals.push({
-      id: `signal-${layout.id}`,
-      nodeId,
-      cycleSeconds: 8,
-      greenSeconds: 5.5,
-      offsetSeconds: index * 1.65,
+    const segment = loopSegment(layout.distance, next.distance);
+    edges.push({
+      id: `bus-${layout.id}-${next.id}`,
+      from: nodeId,
+      to: `bus-stop-${next.id}`,
+      length: polylineLength(segment),
+      via: segment.slice(1, -1),
+      mode: 'bus',
     });
-
-    if (next) {
-      edges.push({
-        id: `bus-${layout.id}-${next.id}`,
-        from: nodeId,
-        to: `junction-${ROAD_COORDINATES.indexOf(next.x)}-${ROAD_COORDINATES.indexOf(next.y)}`,
-        length: distance({ x: layout.x, y: layout.y }, { x: next.x, y: next.y }),
-        mode: 'bus',
-      });
-    }
   }
 
   for (let yIndex = 0; yIndex < BLOCK_COORDINATES.length; yIndex++) {
@@ -205,21 +203,16 @@ export function createFixedCityMap(stopCount: 4 | 6 = 6): CityMap {
     nodes,
     edges,
     stops,
-    signals,
+    crosswalks,
     blocks,
     bounds: { minX: -20, minY: -20, maxX: 20, maxY: 20 },
   };
 }
 
 /** Returns a map node by its grid coordinates. */
-function nodeAt(
-  xIndex: number,
-  yIndex: number,
-  routeLayout: readonly (typeof STOP_LAYOUT)[number][],
-): MapNode | undefined {
+function nodeAt(xIndex: number, yIndex: number): MapNode | undefined {
   const x = ROAD_COORDINATES[xIndex];
   const y = ROAD_COORDINATES[yIndex];
-  const stopIndex = routeLayout.findIndex((stop) => stop.x === x && stop.y === y);
 
   if (x === undefined || y === undefined) {
     return undefined;
@@ -228,7 +221,7 @@ function nodeAt(
   return {
     id: `junction-${xIndex}-${yIndex}`,
     position: { x, y },
-    kind: stopIndex >= 0 ? 'stop' : 'road',
+    kind: 'road',
   };
 }
 
@@ -260,8 +253,8 @@ function addRoadPair(edges: MapEdge[], from?: MapNode, to?: MapNode): void {
   });
 }
 
-/** Adds side-offset sidewalks and explicit crossing nodes around the road grid. */
-function addSidewalkGraph(nodes: MapNode[], edges: MapEdge[]): void {
+/** Adds side-offset sidewalks and four crosswalks around every junction. */
+function addSidewalkGraph(nodes: MapNode[], edges: MapEdge[], crosswalks: CrosswalkRecord[]): void {
   for (let yIndex = 0; yIndex < ROAD_COORDINATES.length; yIndex++) {
     for (let xIndex = 0; xIndex < ROAD_COORDINATES.length; xIndex++) {
       const x = ROAD_COORDINATES[xIndex];
@@ -271,11 +264,6 @@ function addSidewalkGraph(nodes: MapNode[], edges: MapEdge[]): void {
         continue;
       }
 
-      nodes.push({
-        id: `crossing-${xIndex}-${yIndex}`,
-        position: { x, y },
-        kind: 'crossing',
-      });
       for (const sideX of [-1, 1]) {
         for (const sideY of [-1, 1]) {
           nodes.push({
@@ -297,23 +285,44 @@ function addSidewalkGraph(nodes: MapNode[], edges: MapEdge[]): void {
         continue;
       }
 
-      const crossingId = `crossing-${xIndex}-${yIndex}`;
-      const crossingNode = nodeById(nodes, crossingId);
-
-      if (!crossingNode) {
-        continue;
-      }
-
-      for (const sideX of [-1, 1]) {
-        addWalkPair(
+      if (yIndex > 0) {
+        addCrosswalk(
+          nodes,
           edges,
-          crossingNode,
-          nodeById(nodes, sidewalkCornerId(xIndex, yIndex, sideX, -1)),
+          crosswalks,
+          sidewalkCornerId(xIndex, yIndex, -1, -1),
+          sidewalkCornerId(xIndex, yIndex, 1, -1),
+          `crosswalk-${xIndex}-${yIndex}-south`,
         );
-        addWalkPair(
+      }
+      if (yIndex + 1 < ROAD_COORDINATES.length) {
+        addCrosswalk(
+          nodes,
           edges,
-          crossingNode,
-          nodeById(nodes, sidewalkCornerId(xIndex, yIndex, sideX, 1)),
+          crosswalks,
+          sidewalkCornerId(xIndex, yIndex, -1, 1),
+          sidewalkCornerId(xIndex, yIndex, 1, 1),
+          `crosswalk-${xIndex}-${yIndex}-north`,
+        );
+      }
+      if (xIndex > 0) {
+        addCrosswalk(
+          nodes,
+          edges,
+          crosswalks,
+          sidewalkCornerId(xIndex, yIndex, -1, -1),
+          sidewalkCornerId(xIndex, yIndex, -1, 1),
+          `crosswalk-${xIndex}-${yIndex}-west`,
+        );
+      }
+      if (xIndex + 1 < ROAD_COORDINATES.length) {
+        addCrosswalk(
+          nodes,
+          edges,
+          crosswalks,
+          sidewalkCornerId(xIndex, yIndex, 1, -1),
+          sidewalkCornerId(xIndex, yIndex, 1, 1),
+          `crosswalk-${xIndex}-${yIndex}-east`,
         );
       }
 
@@ -339,6 +348,33 @@ function addSidewalkGraph(nodes: MapNode[], edges: MapEdge[]): void {
   }
 }
 
+/** Adds one curb-to-curb crosswalk and the matching pedestrian links. */
+function addCrosswalk(
+  nodes: readonly MapNode[],
+  edges: MapEdge[],
+  crosswalks: CrosswalkRecord[],
+  fromId: string,
+  toId: string,
+  id: string,
+): void {
+  const from = nodeById(nodes, fromId);
+  const to = nodeById(nodes, toId);
+
+  if (!from || !to) {
+    return;
+  }
+
+  const horizontal = Math.abs(to.position.x - from.position.x) > 0;
+  crosswalks.push({
+    id,
+    from: from.position,
+    to: to.position,
+    width: 2.8,
+    orientation: horizontal ? 'horizontal' : 'vertical',
+  });
+  addWalkPair(edges, from, to, id);
+}
+
 /** Returns the canonical curb node ID for one corner of a junction. */
 function sidewalkCornerId(xIndex: number, yIndex: number, sideX: number, sideY: number): string {
   const horizontal = sideX < 0 ? 'west' : 'east';
@@ -352,14 +388,149 @@ function nodeById(nodes: readonly MapNode[], id: string): MapNode | undefined {
 }
 
 /** Adds bidirectional pedestrian links between sidewalk/crossing nodes. */
-function addWalkPair(edges: MapEdge[], from?: MapNode, to?: MapNode): void {
+function addWalkPair(edges: MapEdge[], from?: MapNode, to?: MapNode, crosswalkId?: string): void {
   if (!from || !to) {
     return;
   }
 
   const length = distance(from.position, to.position);
-  edges.push({ id: `walk-${from.id}-${to.id}`, from: from.id, to: to.id, length, mode: 'walk' });
-  edges.push({ id: `walk-${to.id}-${from.id}`, from: to.id, to: from.id, length, mode: 'walk' });
+  edges.push({
+    id: `walk-${from.id}-${to.id}`,
+    from: from.id,
+    to: to.id,
+    length,
+    mode: 'walk',
+    crosswalkId,
+  });
+  edges.push({
+    id: `walk-${to.id}-${from.id}`,
+    from: to.id,
+    to: from.id,
+    length,
+    mode: 'walk',
+    crosswalkId,
+  });
+}
+
+/** Connects an on-curb stop platform to the existing sidewalk nodes on its block side. */
+function connectPlatformToCurb(
+  nodes: readonly MapNode[],
+  edges: MapEdge[],
+  platform: MapNode,
+): void {
+  const horizontal = Math.abs(platform.position.y) > Math.abs(platform.position.x);
+  const aligned = nodes
+    .filter((node) => node.kind === 'sidewalk' && node.id.startsWith('sidewalk-corner-'))
+    .filter((node) =>
+      horizontal
+        ? Math.abs(node.position.y - platform.position.y) < 0.001
+        : Math.abs(node.position.x - platform.position.x) < 0.001,
+    )
+    .sort(
+      (left, right) =>
+        distance(left.position, platform.position) - distance(right.position, platform.position),
+    )
+    .slice(0, 2);
+
+  for (const sidewalkNode of aligned) {
+    addWalkPair(edges, platform, sidewalkNode);
+  }
+}
+
+/** Returns a point on the clockwise outer road loop for an absolute loop distance. */
+function loopPosition(loopDistance: number): Point2 {
+  const wrapped = ((loopDistance % 128) + 128) % 128;
+
+  if (wrapped < 32) {
+    return { x: -16 + wrapped, y: -16 };
+  }
+  if (wrapped < 64) {
+    return { x: 16, y: -16 + wrapped - 32 };
+  }
+  if (wrapped < 96) {
+    return { x: 16 - (wrapped - 64), y: 16 };
+  }
+  return { x: -16, y: 16 - (wrapped - 96) };
+}
+
+/** Returns the right-hand curb position for clockwise traffic. */
+function rightCurbPosition(loopDistance: number): Point2 {
+  const wrapped = ((loopDistance % 128) + 128) % 128;
+  const routePosition = loopPosition(wrapped);
+
+  if (wrapped < 32) {
+    return { x: routePosition.x, y: -17.6 };
+  }
+  if (wrapped < 64) {
+    return { x: 17.6, y: routePosition.y };
+  }
+  if (wrapped < 96) {
+    return { x: routePosition.x, y: 17.6 };
+  }
+  return { x: -17.6, y: routePosition.y };
+}
+
+/** Returns the next clockwise junction after a route stop. */
+function nextLoopJunction(loopDistance: number): { xIndex: number; yIndex: number } {
+  if (loopDistance < 32) {
+    return { xIndex: 4, yIndex: 0 };
+  }
+  if (loopDistance < 64) {
+    return { xIndex: 4, yIndex: 4 };
+  }
+  if (loopDistance < 96) {
+    return { xIndex: 0, yIndex: 4 };
+  }
+  return { xIndex: 0, yIndex: 0 };
+}
+
+/** Returns the side crosswalk that the clockwise route approaches before its next junction. */
+function approachSide(loopDistance: number): 'west' | 'south' | 'east' | 'north' {
+  if (loopDistance < 32) {
+    return 'west';
+  }
+  if (loopDistance < 64) {
+    return 'south';
+  }
+  if (loopDistance < 96) {
+    return 'east';
+  }
+  return 'north';
+}
+
+/** Builds the points between two stops along the outer road loop without cutting corners. */
+function loopSegment(startDistance: number, endDistance: number): Point2[] {
+  let end = endDistance;
+
+  if (end <= startDistance) {
+    end += 128;
+  }
+
+  const points = [loopPosition(startDistance)];
+
+  for (const cornerDistance of [32, 64, 96, 128, 160, 192, 224]) {
+    if (cornerDistance > startDistance && cornerDistance < end) {
+      points.push(loopPosition(cornerDistance));
+    }
+  }
+  points.push(loopPosition(end));
+  return points;
+}
+
+/** Measures the length of a polyline. */
+function polylineLength(points: readonly Point2[]): number {
+  let length = 0;
+
+  for (let index = 1; index < points.length; index++) {
+    const previous = points[index - 1];
+    const current = points[index];
+
+    if (previous && current) {
+      length += distance(previous, current);
+    }
+  }
+
+  return length;
 }
 
 /** Finds the nearest road coordinate to a block center. */

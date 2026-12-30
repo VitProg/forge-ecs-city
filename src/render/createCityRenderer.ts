@@ -11,6 +11,14 @@ import {
 } from '@pixi/3d';
 import { Application } from 'pixi.js';
 
+import { groundPanOffset, groundPointAtScreen } from './camera-pan';
+import {
+  crosswalkStripeCount,
+  crosswalkStripeRotation,
+  laneMarkLength,
+  ROAD_MARKING_LAYOUT,
+} from './road-markings';
+import { STOP_SHELTER_LAYOUT } from './stop-layout';
 import type { CityMap, CityRenderFrame, RenderEntityRecord } from '../shared/contracts';
 
 const PALETTE = {
@@ -24,8 +32,6 @@ const PALETTE = {
   ink: 0x17211f,
   white: 0xf3efe4,
   line: 0x7bc7ad,
-  signalRed: 0xd65f52,
-  signalGreen: 0x79d4a9,
   glass: 0x9ec5c8,
   frame: 0xdad7c8,
   plant: 0x647f5b,
@@ -404,6 +410,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const roadWidth = 2.6;
       const sidewalkOffset = 1.6;
       const sidewalkWidth = 0.5;
+      const sidewalkTrim = Math.min(sidewalkOffset, length * 0.25);
+      const sidewalkLength = Math.max(0.5, length - sidewalkTrim * 2);
 
       addBox(
         `road-${edge.id}`,
@@ -417,7 +425,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         `walkway-left-${edge.id}`,
         PALETTE.sidewalk,
         { x: midX + normalX * sidewalkOffset, y: 0.02, z: midZ + normalZ * sidewalkOffset },
-        { x: length, y: 0.12, z: sidewalkWidth },
+        { x: sidewalkLength, y: 0.12, z: sidewalkWidth },
         angle,
         true,
       );
@@ -425,7 +433,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         `walkway-right-${edge.id}`,
         PALETTE.sidewalk,
         { x: midX - normalX * sidewalkOffset, y: 0.02, z: midZ - normalZ * sidewalkOffset },
-        { x: length, y: 0.12, z: sidewalkWidth },
+        { x: sidewalkLength, y: 0.12, z: sidewalkWidth },
         angle,
         true,
       );
@@ -438,6 +446,20 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         );
       }
       streetIndex += 1;
+    }
+
+    for (const node of map.nodes) {
+      if (node.kind !== 'sidewalk' || !node.id.startsWith('sidewalk-corner-')) {
+        continue;
+      }
+      addBox(
+        `corner-curb-${node.id}`,
+        PALETTE.sidewalk,
+        { x: node.position.x, y: 0.025, z: node.position.y },
+        { x: 0.6, y: 0.12, z: 0.6 },
+        0,
+        true,
+      );
     }
 
     for (const edge of roadEdges) {
@@ -466,7 +488,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           z: (start.position.y + end.position.y) / 2 + normalZ * edge.laneOffset,
         },
         {
-          x: Math.max(0.5, length - 0.25),
+          x: laneMarkLength(length),
           y: 0.025,
           z: Math.max(0.035, (edge.laneWidth ?? 0.08) * 0.08),
         },
@@ -480,21 +502,29 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       if (!start || !end) {
         continue;
       }
-      const dx = end.position.x - start.position.x;
-      const dz = end.position.y - start.position.y;
-      const length = Math.hypot(dx, dz);
-      const angle = Math.atan2(dz, dx);
-      addBox(
-        `route-${edge.id}`,
-        PALETTE.line,
-        {
-          x: (start.position.x + end.position.x) / 2,
-          y: 0.025,
-          z: (start.position.y + end.position.y) / 2,
-        },
-        { x: Math.max(0.5, length - 0.8), y: 0.035, z: 0.1 },
-        angle,
-      );
+      const points = [start.position, ...(edge.via ?? []), end.position];
+      for (let pointIndex = 0; pointIndex < points.length - 1; pointIndex += 1) {
+        const segmentStart = points[pointIndex];
+        const segmentEnd = points[pointIndex + 1];
+        if (!segmentStart || !segmentEnd) {
+          continue;
+        }
+        const dx = segmentEnd.x - segmentStart.x;
+        const dz = segmentEnd.y - segmentStart.y;
+        const length = Math.hypot(dx, dz);
+        const angle = Math.atan2(dz, dx);
+        addBox(
+          `route-${edge.id}-${pointIndex}`,
+          PALETTE.line,
+          {
+            x: (segmentStart.x + segmentEnd.x) / 2,
+            y: 0.025,
+            z: (segmentStart.y + segmentEnd.y) / 2,
+          },
+          { x: Math.max(0.5, length - 0.8), y: 0.035, z: 0.1 },
+          angle,
+        );
+      }
     }
 
     const facadeColors = [PALETTE.cream, PALETTE.coral, PALETTE.blue, PALETTE.yellow];
@@ -719,34 +749,177 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       }
     }
 
-    for (const node of map.nodes) {
-      if (node.kind !== 'crossing') {
+    for (const crosswalk of map.crosswalks) {
+      const dx = crosswalk.to.x - crosswalk.from.x;
+      const dz = crosswalk.to.y - crosswalk.from.y;
+      const crossingLength = Math.hypot(dx, dz);
+      if (crossingLength === 0) {
         continue;
       }
-      for (let stripe = 0; stripe < 5; stripe += 1) {
-        const offset = (stripe - 2) * 0.2;
+      const crossingX = dx / crossingLength;
+      const crossingZ = dz / crossingLength;
+      const stripeCount = crosswalkStripeCount(crossingLength);
+      const stripeAngle = crosswalkStripeRotation(crosswalk.orientation);
+      for (let stripe = 0; stripe < stripeCount; stripe += 1) {
+        const distanceAlongCrossing = ((stripe + 1) * crossingLength) / (stripeCount + 1);
         addBox(
-          `crossing-${node.id}-${stripe}`,
+          `crossing-${crosswalk.id}-${stripe}`,
           PALETTE.white,
-          { x: node.position.x + offset, y: 0.04, z: node.position.y },
-          { x: 1.8, y: 0.035, z: 0.08 },
-          Math.PI / 2,
+          {
+            x: crosswalk.from.x + crossingX * distanceAlongCrossing,
+            y: 0.04,
+            z: crosswalk.from.y + crossingZ * distanceAlongCrossing,
+          },
+          {
+            x: Math.min(ROAD_MARKING_LAYOUT.crosswalkStripeLength, crosswalk.width),
+            y: 0.035,
+            z: ROAD_MARKING_LAYOUT.crosswalkStripeThickness,
+          },
+          stripeAngle,
         );
       }
     }
 
     for (const stop of map.stops) {
+      const sideX = stop.platformPosition.x - stop.position.x;
+      const sideZ = stop.platformPosition.y - stop.position.y;
+      const sideLength = Math.max(0.001, Math.hypot(sideX, sideZ));
+      const platformNormalX = sideX / sideLength;
+      const platformNormalZ = sideZ / sideLength;
+      const platformRotation = Math.atan2(platformNormalX, platformNormalZ);
+      const platformApron = localToWorld(
+        stop.platformPosition.x,
+        stop.platformPosition.y,
+        0,
+        STOP_SHELTER_LAYOUT.platformOutwardOffset,
+        platformRotation,
+      );
+      addBox(
+        `stop-platform-${stop.id}`,
+        PALETTE.sidewalk,
+        { x: platformApron.x, y: 0.095, z: platformApron.z },
+        { x: STOP_SHELTER_LAYOUT.platformLength, y: 0.14, z: STOP_SHELTER_LAYOUT.platformDepth },
+        platformRotation,
+      );
+
+      const shelterCenter = localToWorld(
+        stop.platformPosition.x,
+        stop.platformPosition.y,
+        0,
+        STOP_SHELTER_LAYOUT.shelterOutwardOffset,
+        platformRotation,
+      );
+      addBox(
+        `stop-shelter-roof-${stop.id}`,
+        PALETTE.frame,
+        { x: shelterCenter.x, y: STOP_SHELTER_LAYOUT.roofHeight, z: shelterCenter.z },
+        {
+          x: STOP_SHELTER_LAYOUT.shelterLength,
+          y: 0.14,
+          z: STOP_SHELTER_LAYOUT.shelterDepth,
+        },
+        platformRotation,
+        true,
+      );
+      for (const localX of [-0.68, 0.68]) {
+        for (const localZ of [-0.22, 0.22]) {
+          const support = localToWorld(
+            shelterCenter.x,
+            shelterCenter.z,
+            localX,
+            localZ,
+            platformRotation,
+          );
+          addBox(
+            `stop-shelter-post-${stop.id}-${localX}-${localZ}`,
+            PALETTE.ink,
+            { x: support.x, y: 1.04, z: support.z },
+            { x: 0.07, y: 2.08, z: 0.07 },
+            platformRotation,
+            true,
+          );
+        }
+      }
+      addLocalBox(
+        `stop-shelter-back-${stop.id}`,
+        PALETTE.glass,
+        shelterCenter.x,
+        shelterCenter.z,
+        0,
+        1.16,
+        0.23,
+        { x: 1.34, y: 1.72, z: 0.06 },
+        platformRotation,
+        true,
+      );
+      addLocalBox(
+        `stop-shelter-side-${stop.id}`,
+        PALETTE.frame,
+        shelterCenter.x,
+        shelterCenter.z,
+        -0.65,
+        1.04,
+        0,
+        { x: 0.08, y: 1.42, z: 0.46 },
+        platformRotation,
+        true,
+      );
+      addLocalBox(
+        `stop-bench-seat-${stop.id}`,
+        PALETTE.coral,
+        shelterCenter.x,
+        shelterCenter.z,
+        0,
+        0.62,
+        0.12,
+        { x: 0.92, y: 0.12, z: 0.18 },
+        platformRotation,
+        true,
+      );
+      addLocalBox(
+        `stop-bench-back-${stop.id}`,
+        PALETTE.ink,
+        shelterCenter.x,
+        shelterCenter.z,
+        0,
+        0.88,
+        0.2,
+        { x: 0.92, y: 0.42, z: 0.08 },
+        platformRotation,
+      );
+
       addBox(
         `stop-${stop.id}`,
         PALETTE.yellow,
-        { x: stop.platformPosition.x, y: 0.55, z: stop.platformPosition.y },
-        { x: 0.14, y: 1.1, z: 0.14 },
+        {
+          x: stop.platformPosition.x + platformNormalX * 0.32,
+          y: 0.55,
+          z: stop.platformPosition.y + platformNormalZ * 0.32,
+        },
+        { x: 0.09, y: 1.9, z: 0.09 },
+        platformRotation,
       );
       addBox(
         `stop-sign-${stop.id}`,
         PALETTE.ink,
-        { x: stop.platformPosition.x, y: 1.17, z: stop.platformPosition.y },
+        {
+          x: stop.platformPosition.x + platformNormalX * 0.32,
+          y: 1.85,
+          z: stop.platformPosition.y + platformNormalZ * 0.32,
+        },
         { x: 0.72, y: 0.42, z: 0.11 },
+        platformRotation,
+      );
+      addBox(
+        `stop-sign-route-${stop.id}`,
+        PALETTE.yellow,
+        {
+          x: stop.platformPosition.x + platformNormalX * 0.4,
+          y: 1.86,
+          z: stop.platformPosition.y + platformNormalZ * 0.4,
+        },
+        { x: 0.48, y: 0.1, z: 0.05 },
+        platformRotation,
       );
     }
 
@@ -881,43 +1054,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     return mesh;
   };
 
-  const updateSignals = (frame: CityRenderFrame): void => {
-    for (const signal of frame.map.signals) {
-      const node = frame.map.nodes.find((record) => record.id === signal.nodeId);
-      if (!node) {
-        continue;
-      }
-      const x = node.position.x + 0.55;
-      const z = node.position.y + 0.55;
-      const phase =
-        signal.cycleSeconds > 0
-          ? (((frame.stats.simulatedSeconds + signal.offsetSeconds) % signal.cycleSeconds) +
-              signal.cycleSeconds) %
-            signal.cycleSeconds
-          : 0;
-      const isGreen = phase < signal.greenSeconds;
-      addBox(
-        `signal-pole-${signal.id}`,
-        PALETTE.ink,
-        { x, y: 0.74, z },
-        { x: 0.13, y: 1.48, z: 0.13 },
-      );
-      addBox(
-        `signal-housing-${signal.id}`,
-        PALETTE.ink,
-        { x, y: 1.44, z },
-        { x: 0.48, y: 0.75, z: 0.3 },
-      );
-      const lamp = addBox(
-        `signal-lamp-${signal.id}`,
-        isGreen ? PALETTE.signalGreen : PALETTE.signalRed,
-        { x, y: 1.44, z: z - 0.17 },
-        { x: 0.22, y: 0.22, z: 0.08 },
-      );
-      lamp.material = material(isGreen ? PALETTE.signalGreen : PALETTE.signalRed);
-    }
-  };
-
   const updateCamera = (): void => {
     const horizontal = Math.cos(pitch) * distance;
     view.camera.position.set(
@@ -930,11 +1066,80 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 
   const pointers = new Map<number, { x: number; y: number }>();
   let pinchDistance: number | undefined;
+  let gestureAnchor: { x: number; z: number } | undefined;
+  let gestureMidpoint: { x: number; y: number } | undefined;
+  let panAnchor: { x: number; z: number } | undefined;
+  const screenToGround = (clientX: number, clientY: number) => {
+    const rect = app.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return undefined;
+    }
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+    return groundPointAtScreen(
+      {
+        targetX,
+        targetY,
+        targetZ,
+        yaw,
+        pitch,
+        distance,
+        fovDegrees: view.camera.fov ?? 48,
+        aspect: rect.width / rect.height,
+      },
+      ndcX,
+      ndcY,
+    );
+  };
+  const pointerMidpoint = (): { x: number; y: number } => {
+    const positions = [...pointers.values()];
+    const first = positions[0] ?? { x: 0, y: 0 };
+    const second = positions[1] ?? first;
+    return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+  };
+  const keepGroundPointUnder = (
+    groundPoint: { x: number; z: number } | undefined,
+    screenPoint: { x: number; y: number },
+  ): void => {
+    if (!groundPoint) {
+      return;
+    }
+    const rect = app.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    const ndcX = ((screenPoint.x - rect.left) / rect.width) * 2 - 1;
+    const ndcY = 1 - ((screenPoint.y - rect.top) / rect.height) * 2;
+    const offset = groundPanOffset(
+      {
+        targetX,
+        targetY,
+        targetZ,
+        yaw,
+        pitch,
+        distance,
+        fovDegrees: view.camera.fov ?? 48,
+        aspect: rect.width / rect.height,
+      },
+      ndcX,
+      ndcY,
+      groundPoint,
+    );
+    if (offset) {
+      targetX += offset.x;
+      targetZ += offset.z;
+    }
+  };
   const pointerDown = (event: PointerEvent): void => {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     app.canvas.setPointerCapture(event.pointerId);
     if (pointers.size === 2) {
       pinchDistance = pointerGap(pointers);
+      gestureMidpoint = pointerMidpoint();
+      gestureAnchor = screenToGround(gestureMidpoint.x, gestureMidpoint.y);
+      panAnchor = undefined;
+    } else if (event.buttons === 2 || event.shiftKey) {
+      panAnchor = screenToGround(event.clientX, event.clientY);
     }
   };
   const pointerMove = (event: PointerEvent): void => {
@@ -953,14 +1158,15 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           MAX_CAMERA_DISTANCE,
         );
       }
+      gestureMidpoint = pointerMidpoint();
+      keepGroundPointUnder(gestureAnchor, gestureMidpoint);
       pinchDistance = nextGap;
       return;
     }
     const dx = current.x - previous.x;
     const dy = current.y - previous.y;
     if (event.buttons === 2 || event.shiftKey) {
-      targetX -= dx * distance * 0.0015;
-      targetZ += dy * distance * 0.0015;
+      keepGroundPointUnder(panAnchor, current);
     } else {
       yaw -= dx * 0.008;
       pitch = clamp(pitch - dy * 0.006, 0.28, 1.35);
@@ -969,6 +1175,9 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   const pointerUp = (event: PointerEvent): void => {
     pointers.delete(event.pointerId);
     pinchDistance = undefined;
+    gestureAnchor = undefined;
+    gestureMidpoint = undefined;
+    panAnchor = undefined;
   };
   const wheel = (event: WheelEvent): void => {
     distance = clamp(distance * Math.exp(event.deltaY * 0.001), 10, MAX_CAMERA_DISTANCE);
@@ -1030,7 +1239,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       if (currentView === 'overview' && mapChanged) {
         fitCity();
       }
-      updateSignals(frame);
       updateEntities(frame);
       updateCamera();
       try {

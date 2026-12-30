@@ -29,6 +29,12 @@ import type {
   RenderPose,
 } from '../shared/contracts';
 import { createFixedCityMap } from './city-map';
+import {
+  arbitrateJunction,
+  chooseNextRoadEdge,
+  type CardinalDirection,
+  type JunctionIntent,
+} from './traffic-policy';
 
 const Position = numericComponent({ x: F32, y: F32 });
 const PreviousPosition = numericComponent({ x: F32, y: F32 });
@@ -49,6 +55,9 @@ const ResidentData = component(() => ({
   originStopIndex: 0,
   destinationStopIndex: 1,
   stage: 'walking-to-stop' as ResidentStage,
+  crosswalkId: '',
+  curbWaitRemaining: 0,
+  resumeStage: 'walking-to-stop' as 'walking-to-stop' | 'walking-to-destination',
   queueSequence: 0,
   tripCount: 0,
   transitBoardings: 0,
@@ -64,12 +73,27 @@ const BusData = component(() => ({
   edgeProgress: 0,
   dwellRemaining: 0,
   atStop: true,
+  yielding: false,
+  arrivalTick: -1,
+  reservationNodeId: '',
+  reservationApproach: 'north' as CardinalDirection,
+  reservationExit: 'north' as CardinalDirection,
+  reservationDistance: 0,
+  insideJunction: false,
 }));
 const CarData = component(() => ({
-  routeIndex: 0,
+  roadEdgeId: '',
+  nextRoadEdgeId: '',
+  previousNodeId: '',
   edgeProgress: 0,
   lane: 0,
   stopped: false,
+  yielding: false,
+  arrivalTick: -1,
+  reservationNodeId: '',
+  reservationApproach: 'north' as CardinalDirection,
+  reservationExit: 'north' as CardinalDirection,
+  insideJunction: false,
 }));
 const WaitingAt = relation({ onTargetDelete: 'remove' });
 const OnBus = relation({ many: true, onTargetDelete: 'remove' });
@@ -77,6 +101,8 @@ const OnBus = relation({ many: true, onTargetDelete: 'remove' });
 type ResidentStage =
   | 'choosing'
   | 'walking-to-stop'
+  | 'curb-wait'
+  | 'crossing'
   | 'waiting'
   | 'riding'
   | 'walking-to-destination'
@@ -136,12 +162,22 @@ interface RuntimeConfig {
 }
 
 interface SimulationContext {
+  readonly nodesById: ReadonlyMap<string, CityMap['nodes'][number]>;
+  readonly roadNodesByPosition: ReadonlyMap<string, CityMap['nodes'][number]>;
+  readonly edgesById: ReadonlyMap<string, CityMap['edges'][number]>;
+  readonly crosswalksById: ReadonlyMap<string, CityMap['crosswalks'][number]>;
   readonly nodeEntities: Map<string, SimEntity>;
   readonly stopEntities: readonly SimEntity[];
   readonly busEntities: readonly SimEntity[];
   readonly residentEntities: readonly SimEntity[];
   readonly carEntities: readonly SimEntity[];
   readonly walkPaths: Map<string, readonly string[]>;
+  readonly walkEdgesByFrom: ReadonlyMap<string, readonly CityMap['edges'][number][]>;
+  readonly roadEdgesById: ReadonlyMap<string, CityMap['edges'][number]>;
+  readonly busRoutePoints: readonly (readonly Point2[])[];
+  readonly walkEdgesByPair: ReadonlyMap<string, CityMap['edges'][number]>;
+  readonly crossingOccupancy: Map<string, CrossingOccupancy>;
+  requestedCrosswalks: readonly CityMap['crosswalks'][number][];
   readonly spatial: SpatialIndex;
   readonly travelAI: UtilityAiController<readonly [typeof TravelChoiceChannel]>;
   readonly runtime: RuntimeConfig;
@@ -154,16 +190,22 @@ interface SimulationContext {
   carsMoved: number;
 }
 
+interface CrossingOccupancy {
+  waitingCount: number;
+  crossingCount: number;
+  requestCount: number;
+}
+
 const DEFAULT_CONFIG: RuntimeConfig = {
   seed: 1,
   residentCount: 16,
-  busCount: 1,
+  busCount: 2,
   busCapacity: 8,
   fixedStepSeconds: 1 / 30,
   residentWalkSpeed: 1.5,
-  busSpeed: 12,
+  busSpeed: 24,
   stopDwellSeconds: 0.5,
-  carCount: 0,
+  carCount: 15,
   stopCount: 6,
 };
 
@@ -206,10 +248,30 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
     const travelAI = createUtilityAI(ecs, ResidentDomain, -100);
 
     const nodeEntities = new Map<string, SimEntity>();
+    const nodesById = new Map(map.nodes.map((node) => [node.id, node]));
+    const roadNodesByPosition = new Map(
+      map.nodes
+        .filter((node) => node.kind === 'road')
+        .map((node) => [`${node.position.x},${node.position.y}`, node]),
+    );
+    const edgesById = new Map(map.edges.map((edge) => [edge.id, edge]));
+    const crosswalksById = new Map(map.crosswalks.map((crosswalk) => [crosswalk.id, crosswalk]));
     const stopEntities: SimEntity[] = [];
     const busEntities: SimEntity[] = [];
     const residentEntities: SimEntity[] = [];
     const carEntities: SimEntity[] = [];
+    const walkEdgesByFrom = new Map<string, CityMap['edges'][number][]>();
+    const walkEdgesByPair = new Map<string, CityMap['edges'][number]>();
+
+    for (const edge of map.edges) {
+      if (edge.mode !== 'walk') {
+        continue;
+      }
+      const outgoing = walkEdgesByFrom.get(edge.from) ?? [];
+      outgoing.push(edge);
+      walkEdgesByFrom.set(edge.from, outgoing);
+      walkEdgesByPair.set(`${edge.from}>${edge.to}`, edge);
+    }
 
     for (const node of map.nodes) {
       const entity = ecs
@@ -287,6 +349,9 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
           originStopIndex,
           destinationStopIndex,
           stage: 'choosing',
+          crosswalkId: '',
+          curbWaitRemaining: 0,
+          resumeStage: 'walking-to-stop',
           queueSequence: -1,
           tripCount: 0,
           transitBoardings: 0,
@@ -319,37 +384,76 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
           edgeProgress: 0,
           dwellRemaining: settings.stopDwellSeconds,
           atStop: true,
+          yielding: false,
+          arrivalTick: -1,
+          reservationNodeId: '',
+          reservationApproach: 'north',
+          reservationExit: 'north',
+          reservationDistance: 0,
+          insideJunction: false,
         });
 
       busEntities.push(bus);
     }
 
-    const routeLength = getRouteLength(map);
+    const roadEdges = map.edges.filter((edge) => edge.mode === 'road');
 
     for (let index = 0; index < settings.carCount; index++) {
-      const routeDistance = (routeLength * index) / Math.max(1, settings.carCount);
-      const routePosition = getRoutePosition(map, routeDistance, 0.62);
+      const roadEdge = roadEdges[Math.floor(random() * roadEdges.length)];
+
+      if (!roadEdge) {
+        continue;
+      }
+
+      const edgeProgress = random() * 0.65;
+      const roadPosition = positionOnRoadEdge(map, roadEdge, edgeProgress, 0.62, nodesById);
+      const nextRoadEdge = chooseNextRoadEdge(roadEdges, roadEdge.to, roadEdge.from, random);
       const car = ecs
         .newEntity()
-        .set(Position, { x: routePosition.x, y: routePosition.y })
-        .set(PreviousPosition, { x: routePosition.x, y: routePosition.y })
+        .set(Position, { x: roadPosition.x, y: roadPosition.y })
+        .set(PreviousPosition, { x: roadPosition.x, y: roadPosition.y })
         .set(CarData, {
-          routeIndex: routePosition.routeIndex,
-          edgeProgress: routePosition.edgeProgress,
+          roadEdgeId: roadEdge.id,
+          nextRoadEdgeId: nextRoadEdge?.id ?? '',
+          previousNodeId: roadEdge.from,
+          edgeProgress,
           lane: 0.62,
           stopped: false,
+          yielding: false,
+          arrivalTick: -1,
+          reservationNodeId: '',
+          reservationApproach: 'north',
+          reservationExit: 'north',
+          insideJunction: false,
         });
 
       carEntities.push(car);
     }
 
     const runtimeContext: SimulationContext = {
+      nodesById,
+      roadNodesByPosition,
+      edgesById,
+      crosswalksById,
       nodeEntities,
       stopEntities,
       busEntities,
       residentEntities,
       carEntities,
       walkPaths: new Map(),
+      walkEdgesByFrom,
+      walkEdgesByPair,
+      roadEdgesById: new Map(
+        map.edges.filter((edge) => edge.mode === 'road').map((edge) => [edge.id, edge]),
+      ),
+      busRoutePoints: map.stops.map((_stop, index) => getBusRoutePoints(map, index)),
+      crossingOccupancy: new Map(
+        map.crosswalks.map((crosswalk) => [
+          crosswalk.id,
+          { waitingCount: 0, crossingCount: 0, requestCount: 0 },
+        ]),
+      ),
+      requestedCrosswalks: [],
       spatial,
       travelAI,
       runtime: settings,
@@ -483,9 +587,11 @@ function updateSimulation(
   context.tick++;
   copyCurrentPositions(world);
   moveResidents(context, world, map, dt);
-  moveBuses(context, world, map, dt);
+  refreshCrossingOccupancy(context);
+  const junctionDecisions = resolveJunctionTraffic(context, map);
+  moveBuses(context, world, map, dt, junctionDecisions);
   syncPassengersToBuses(context, world);
-  moveCars(context, world, map, dt);
+  moveCars(context, world, map, dt, junctionDecisions);
   processBusStops(context, world, map, dt);
   syncResidentSpatialIndex(context);
 }
@@ -522,7 +628,21 @@ function moveResidents(
   for (const entity of residents) {
     const resident = entity.ref(ResidentData);
 
-    if (resident.stage !== 'walking-to-stop' && resident.stage !== 'walking-to-destination') {
+    if (resident.stage === 'curb-wait') {
+      resident.curbWaitRemaining = Math.max(0, resident.curbWaitRemaining - dt);
+
+      if (resident.curbWaitRemaining > 0 || !isCrosswalkSafe(context, map, resident.crosswalkId)) {
+        continue;
+      }
+
+      resident.stage = 'crossing';
+    }
+
+    if (
+      resident.stage !== 'walking-to-stop' &&
+      resident.stage !== 'walking-to-destination' &&
+      resident.stage !== 'crossing'
+    ) {
       if (resident.stage === 'arrived') {
         resident.arrivalDelay -= dt;
 
@@ -533,7 +653,7 @@ function moveResidents(
       continue;
     }
 
-    const targetNode = map.nodes.find((node) => node.id === resident.targetNodeId);
+    const targetNode = context.nodesById.get(resident.targetNodeId);
 
     if (!targetNode) {
       resident.stage = 'unreachable';
@@ -547,11 +667,29 @@ function moveResidents(
       continue;
     }
 
-    const nextNode = map.nodes.find((node) => node.id === path[1]);
+    const nextNode = context.nodesById.get(path[1] ?? '');
 
     if (!nextNode) {
       resident.stage = 'unreachable';
       continue;
+    }
+
+    const nextEdge = context.walkEdgesByPair.get(`${resident.currentNodeId}>${nextNode.id}`);
+
+    if (nextEdge?.crosswalkId && resident.stage !== 'crossing') {
+      if (resident.crosswalkId !== nextEdge.crosswalkId) {
+        resident.crosswalkId = nextEdge.crosswalkId;
+        resident.curbWaitRemaining = 0.9;
+        resident.resumeStage = resident.stage;
+        resident.stage = 'curb-wait';
+        continue;
+      }
+
+      if (!isCrosswalkSafe(context, map, nextEdge.crosswalkId)) {
+        continue;
+      }
+
+      resident.stage = 'crossing';
     }
 
     const position = entity.ref(Position);
@@ -565,6 +703,11 @@ function moveResidents(
       position.x = nextNode.position.x;
       position.y = nextNode.position.y;
       resident.currentNodeId = nextNode.id;
+
+      if (resident.stage === 'crossing') {
+        resident.stage = resident.resumeStage;
+        resident.crosswalkId = '';
+      }
 
       if (resident.currentNodeId !== resident.targetNodeId) {
         continue;
@@ -595,12 +738,115 @@ function moveResidents(
   }
 }
 
+/** Resolves car and bus requests at each unsignalized road junction. */
+function resolveJunctionTraffic(
+  context: SimulationContext,
+  map: CityMap,
+): Map<string, 'yield' | 'enter' | 'inside'> {
+  const edgeById = context.roadEdgesById;
+  const intentsByJunction = new Map<string, JunctionIntent[]>();
+
+  for (const entity of context.carEntities) {
+    if (!entity.isAlive) {
+      continue;
+    }
+    const data = entity.ref(CarData);
+
+    if (data.insideJunction && data.reservationNodeId) {
+      addJunctionIntent(intentsByJunction, data.reservationNodeId, {
+        vehicleId: String(entity.id),
+        arrivalTick: data.arrivalTick < 0 ? context.tick : data.arrivalTick,
+        approachDirection: data.reservationApproach,
+        exitDirection: data.reservationExit,
+        stopped: false,
+        inside: true,
+      });
+      continue;
+    }
+
+    const edge = edgeById.get(data.roadEdgeId);
+    const nextEdge = edgeById.get(data.nextRoadEdgeId);
+
+    if (!edge || !nextEdge) {
+      continue;
+    }
+
+    const distanceToJunction =
+      getRoadEdgeLength(map, edge, context.nodesById) * (1 - data.edgeProgress);
+
+    if (distanceToJunction <= 2.5) {
+      if (data.arrivalTick < 0) {
+        data.arrivalTick = context.tick;
+      }
+      addJunctionIntent(intentsByJunction, edge.to, {
+        vehicleId: String(entity.id),
+        arrivalTick: data.arrivalTick,
+        approachDirection: directionOfRoadEdge(map, edge, context.nodesById),
+        exitDirection: directionOfRoadEdge(map, nextEdge, context.nodesById),
+        stopped: data.stopped,
+        inside: false,
+      });
+    } else {
+      data.arrivalTick = -1;
+    }
+  }
+
+  for (const entity of context.busEntities) {
+    if (!entity.isAlive) {
+      continue;
+    }
+    const data = entity.ref(BusData);
+
+    if (data.insideJunction && data.reservationNodeId) {
+      addJunctionIntent(intentsByJunction, data.reservationNodeId, {
+        vehicleId: String(entity.id),
+        arrivalTick: data.arrivalTick < 0 ? context.tick : data.arrivalTick,
+        approachDirection: data.reservationApproach,
+        exitDirection: data.reservationExit,
+        stopped: false,
+        inside: true,
+      });
+      continue;
+    }
+
+    const approach = findBusJunctionApproach(context, map, data);
+
+    if (!approach || data.atStop || approach.distance > 2.5 || approach.distance < 0) {
+      data.arrivalTick = -1;
+      continue;
+    }
+
+    if (data.arrivalTick < 0) {
+      data.arrivalTick = context.tick;
+    }
+    addJunctionIntent(intentsByJunction, approach.nodeId, {
+      vehicleId: String(entity.id),
+      arrivalTick: data.arrivalTick,
+      approachDirection: approach.approachDirection,
+      exitDirection: approach.exitDirection,
+      stopped: data.yielding,
+      inside: false,
+    });
+  }
+
+  const decisions = new Map<string, 'yield' | 'enter' | 'inside'>();
+
+  for (const intents of intentsByJunction.values()) {
+    for (const decision of arbitrateJunction(intents)) {
+      decisions.set(decision.vehicleId, decision.action);
+    }
+  }
+
+  return decisions;
+}
+
 /** Moves buses along the directed four-stop loop. */
 function moveBuses(
   context: SimulationContext,
   world: SimulationWorld,
   map: CityMap,
   dt: number,
+  decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
 ): void {
   const buses = world.query(all(Position, BusData)).iterate();
 
@@ -611,13 +857,9 @@ function moveBuses(
       bus.dwellRemaining -= dt;
 
       if (bus.dwellRemaining <= 0) {
-        if (isSignalGreen(context, map, bus.routeIndex)) {
-          bus.atStop = false;
-          bus.edgeProgress = 0;
-          bus.nextRouteIndex = (bus.routeIndex + 1) % map.stops.length;
-        } else {
-          bus.dwellRemaining = 0;
-        }
+        bus.atStop = false;
+        bus.edgeProgress = 0;
+        bus.nextRouteIndex = (bus.routeIndex + 1) % map.stops.length;
       }
       continue;
     }
@@ -629,11 +871,61 @@ function moveBuses(
       continue;
     }
 
-    const length = distance(from.position, to.position);
-    bus.edgeProgress = Math.min(1, bus.edgeProgress + (context.runtime.busSpeed * dt) / length);
+    const points = getCachedBusRoutePoints(context, map, bus.routeIndex);
+    const length = getPolylineLength(points);
+    const routeDistance = length * bus.edgeProgress;
+    const approach = findBusJunctionApproach(context, map, bus);
+    let moveDistance = context.runtime.busSpeed * dt;
+    let yielding = false;
+
+    if (bus.insideJunction && routeDistance - bus.reservationDistance >= 1.8) {
+      bus.insideJunction = false;
+      bus.reservationNodeId = '';
+      bus.arrivalTick = -1;
+    }
+
+    if (approach && decisions.get(String(entity.id)) !== 'enter') {
+      moveDistance = Math.min(moveDistance, Math.max(0, approach.distance - 2.5));
+      yielding = true;
+    }
+
+    for (const crosswalk of context.requestedCrosswalks) {
+      const position = entity.read(Position);
+      const direction = directionOnPolyline(points, routeDistance);
+      if (
+        vehicleConflictsCrosswalk(direction, crosswalk.orientation) &&
+        vehiclePathIntersectsCrosswalk(position, direction, crosswalk) &&
+        vehicleApproachDistance(position, direction, crosswalk) >= 2.6 &&
+        vehicleApproachDistance(position, direction, crosswalk) < 10
+      ) {
+        moveDistance = 0;
+        yielding = true;
+        break;
+      }
+    }
+
+    bus.yielding = yielding;
+
+    const nextRouteDistance = Math.min(length, routeDistance + moveDistance);
+
+    if (
+      approach &&
+      decisions.get(String(entity.id)) === 'enter' &&
+      routeDistance < approach.routeDistance &&
+      nextRouteDistance >= approach.routeDistance
+    ) {
+      bus.insideJunction = true;
+      bus.reservationNodeId = approach.nodeId;
+      bus.reservationApproach = approach.approachDirection;
+      bus.reservationExit = approach.exitDirection;
+      bus.reservationDistance = approach.routeDistance;
+    }
+
+    bus.edgeProgress = nextRouteDistance / length;
+    const routePosition = pointOnPolyline(points, nextRouteDistance);
     const position = entity.ref(Position);
-    position.x = from.position.x + (to.position.x - from.position.x) * bus.edgeProgress;
-    position.y = from.position.y + (to.position.y - from.position.y) * bus.edgeProgress;
+    position.x = routePosition.x;
+    position.y = routePosition.y;
 
     if (bus.edgeProgress >= 1) {
       bus.routeIndex = bus.nextRouteIndex;
@@ -668,12 +960,138 @@ function syncPassengersToBuses(context: SimulationContext, world: SimulationWorl
   }
 }
 
+/** Allows a pedestrian to enter only after nearby vehicles can stop before the crossing. */
+function isCrosswalkSafe(context: SimulationContext, map: CityMap, crosswalkId: string): boolean {
+  const crosswalk = context.crosswalksById.get(crosswalkId);
+
+  if (!crosswalk) {
+    return false;
+  }
+
+  for (const car of context.carEntities) {
+    if (!car.isAlive) {
+      continue;
+    }
+
+    const carData = car.read(CarData);
+    const position = car.read(Position);
+    const carEdge = context.roadEdgesById.get(carData.roadEdgeId);
+
+    if (!carEdge) {
+      continue;
+    }
+
+    const direction = directionVectorOfRoadEdge(map, carEdge, context.nodesById);
+    const approachDistance = vehicleApproachDistance(position, direction, crosswalk);
+
+    if (
+      vehicleConflictsCrosswalk(direction, crosswalk.orientation) &&
+      vehiclePathIntersectsCrosswalk(position, direction, crosswalk) &&
+      approachDistance > -1.4 &&
+      approachDistance < 8.5 &&
+      (!carData.stopped || approachDistance < 1.8)
+    ) {
+      return false;
+    }
+  }
+
+  for (const bus of context.busEntities) {
+    if (!bus.isAlive) {
+      continue;
+    }
+
+    const position = bus.read(Position);
+    const busData = bus.read(BusData);
+    const busPoints = getCachedBusRoutePoints(context, map, busData.routeIndex);
+    const direction = directionOnPolyline(
+      busPoints,
+      getPolylineLength(busPoints) * busData.edgeProgress,
+    );
+    const approachDistance = vehicleApproachDistance(position, direction, crosswalk);
+
+    if (
+      vehicleConflictsCrosswalk(direction, crosswalk.orientation) &&
+      vehiclePathIntersectsCrosswalk(position, direction, crosswalk) &&
+      approachDistance > -1.5 &&
+      approachDistance < 10 &&
+      ((!busData.atStop && !busData.yielding) || approachDistance < 2.2)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** Returns the normalized vehicle heading at a distance along a route polyline. */
+function directionOnPolyline(points: readonly Point2[], routeDistance: number): Point2 {
+  let remaining = routeDistance;
+
+  for (let index = 1; index < points.length; index++) {
+    const from = points[index - 1];
+    const to = points[index];
+
+    if (!from || !to) {
+      continue;
+    }
+
+    const length = distance(from, to);
+
+    if (remaining <= length || index === points.length - 1) {
+      return {
+        x: (to.x - from.x) / Math.max(length, 0.0001),
+        y: (to.y - from.y) / Math.max(length, 0.0001),
+      };
+    }
+
+    remaining -= length;
+  }
+
+  return { x: 1, y: 0 };
+}
+
+/** Checks whether a vehicle heading crosses the pedestrian path orientation. */
+function vehicleConflictsCrosswalk(
+  direction: Point2,
+  orientation: 'horizontal' | 'vertical',
+): boolean {
+  return orientation === 'horizontal' ? Math.abs(direction.x) < 0.35 : Math.abs(direction.y) < 0.35;
+}
+
+/** Measures signed distance along vehicle travel to a crosswalk centerline. */
+function vehicleApproachDistance(
+  position: Point2,
+  direction: Point2,
+  crosswalk: CityMap['crosswalks'][number],
+): number {
+  const centerX = (crosswalk.from.x + crosswalk.to.x) * 0.5;
+  const centerY = (crosswalk.from.y + crosswalk.to.y) * 0.5;
+  return (centerX - position.x) * direction.x + (centerY - position.y) * direction.y;
+}
+
+/** Checks that the vehicle lane actually intersects the finite crosswalk span. */
+function vehiclePathIntersectsCrosswalk(
+  position: Point2,
+  direction: Point2,
+  crosswalk: CityMap['crosswalks'][number],
+): boolean {
+  const centerX = (crosswalk.from.x + crosswalk.to.x) * 0.5;
+  const centerY = (crosswalk.from.y + crosswalk.to.y) * 0.5;
+
+  if (crosswalk.orientation === 'vertical') {
+    return Math.abs(position.y - centerY) <= 2.2 && Math.abs(direction.x) >= 0.35;
+  }
+
+  return Math.abs(position.x - centerX) <= 2.2 && Math.abs(direction.y) >= 0.35;
+}
+
 /** Moves cars around the one-way road loop with signals and a safe following gap. */
 function moveCars(
   context: SimulationContext,
   world: SimulationWorld,
   map: CityMap,
   dt: number,
+  decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
 ): void {
   const cars = context.carEntities
     .filter((entity) => entity.isAlive)
@@ -681,95 +1099,255 @@ function moveCars(
       entity,
       data: entity.read(CarData),
       position: entity.read(Position),
-      routeDistance: getCarRouteDistance(map, entity.read(CarData)),
     }))
-    .sort((left, right) => left.routeDistance - right.routeDistance);
+    .sort((left, right) => left.entity.id - right.entity.id);
 
   if (cars.length === 0) {
     return;
   }
 
-  const routeLength = getRouteLength(map);
-  const desiredMoves = cars.map((car) => {
-    const from = map.stops[car.data.routeIndex];
-    const to = map.stops[(car.data.routeIndex + 1) % map.stops.length];
+  const roadEdges = [...context.roadEdgesById.values()];
+  const edgeById = context.roadEdgesById;
+  const speedDistance = 6.1 * dt;
+  const desiredMoves = new Map<number, number>();
 
-    if (!from || !to) {
-      return 0;
+  for (const car of cars) {
+    const data = car.entity.ref(CarData);
+    const edge = edgeById.get(data.roadEdgeId);
+    const nextEdge = edgeById.get(data.nextRoadEdgeId);
+
+    if (!edge || !nextEdge) {
+      desiredMoves.set(car.entity.id, 0);
+      continue;
     }
 
-    let moveDistance = 6.1 * dt;
+    const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
+    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
+    const decision = decisions.get(String(car.entity.id));
+    let moveDistance = speedDistance;
+    let yielding = false;
 
-    if (!isSignalGreen(context, map, (car.data.routeIndex + 1) % map.stops.length)) {
-      const stopLine = 0.82;
-
-      if (car.data.edgeProgress < 0.98) {
-        moveDistance = Math.min(
-          moveDistance,
-          Math.max(0, (stopLine - car.data.edgeProgress) * distance(from.position, to.position)),
-        );
-      }
+    if (distanceToJunction <= 2.5 && decision !== 'enter' && !data.insideJunction) {
+      moveDistance = Math.min(moveDistance, Math.max(0, distanceToJunction - 2.5));
+      yielding = true;
     }
 
-    return moveDistance;
-  });
-  const moves = desiredMoves.slice();
-  let largestGapIndex = 0;
-  let largestGap = Number.NEGATIVE_INFINITY;
+    const direction = directionVectorOfRoadEdge(map, edge, context.nodesById);
 
-  for (let index = 0; index < cars.length; index++) {
-    const nextIndex = (index + 1) % cars.length;
-    const nextDistance = cars[nextIndex]?.routeDistance ?? 0;
-    const gap = (nextDistance - cars[index]!.routeDistance + routeLength) % routeLength;
-
-    if (gap > largestGap) {
-      largestGap = gap;
-      largestGapIndex = index;
-    }
-  }
-
-  if (cars.length > 1) {
-    let leaderIndex = (largestGapIndex + 1) % cars.length;
-
-    for (let count = 1; count < cars.length; count++) {
-      const followerIndex = (leaderIndex - 1 + cars.length) % cars.length;
-      const leader = cars[leaderIndex];
-      const follower = cars[followerIndex];
-
-      if (!leader || !follower) {
-        leaderIndex = followerIndex;
+    for (const crosswalk of context.requestedCrosswalks) {
+      if (
+        !vehicleConflictsCrosswalk(direction, crosswalk.orientation) ||
+        !vehiclePathIntersectsCrosswalk(car.position, direction, crosswalk)
+      ) {
         continue;
       }
 
-      const gap = (leader.routeDistance - follower.routeDistance + routeLength) % routeLength;
-      const safeMove = Math.max(0, gap - 1.0 + (moves[leaderIndex] ?? 0));
-      moves[followerIndex] = Math.min(moves[followerIndex] ?? 0, safeMove);
-      leaderIndex = followerIndex;
+      const approachDistance = vehicleApproachDistance(car.position, direction, crosswalk);
+
+      if (approachDistance >= 2.2 && approachDistance < 8.5) {
+        moveDistance = Math.min(moveDistance, Math.max(0, approachDistance - 2.2));
+        yielding = true;
+      }
     }
+
+    for (const leader of cars) {
+      if (leader.entity.id === car.entity.id || leader.data.roadEdgeId !== data.roadEdgeId) {
+        continue;
+      }
+
+      if (leader.data.edgeProgress > data.edgeProgress) {
+        const gap = (leader.data.edgeProgress - data.edgeProgress) * edgeLength;
+        moveDistance = Math.min(moveDistance, Math.max(0, gap - 1.6));
+      }
+    }
+
+    desiredMoves.set(car.entity.id, moveDistance);
+    data.yielding = yielding || (distanceToJunction <= 2.5 && decision !== 'enter');
   }
 
   context.carsMoved = 0;
 
-  for (let index = 0; index < cars.length; index++) {
-    const car = cars[index];
-    const moveDistance = moves[index] ?? 0;
+  for (const car of cars) {
+    const data = car.entity.ref(CarData);
+    const edge = edgeById.get(data.roadEdgeId);
+    const nextEdge = edgeById.get(data.nextRoadEdgeId);
+    const moveDistance = desiredMoves.get(car.entity.id) ?? 0;
 
-    if (!car) {
+    if (!edge || !nextEdge) {
       continue;
     }
 
-    const routePosition = getRoutePosition(map, car.routeDistance + moveDistance, car.data.lane);
-    car.entity.ref(CarData).routeIndex = routePosition.routeIndex;
-    car.entity.ref(CarData).edgeProgress = routePosition.edgeProgress;
+    const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
+    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
+    const remainingMove = moveDistance;
+
+    if (remainingMove >= distanceToJunction) {
+      data.previousNodeId = nextEdge.from;
+      data.roadEdgeId = nextEdge.id;
+      data.edgeProgress = 0;
+      data.insideJunction = true;
+      data.reservationNodeId = edge.to;
+      data.reservationApproach = directionOfRoadEdge(map, edge, context.nodesById);
+      data.reservationExit = directionOfRoadEdge(map, nextEdge, context.nodesById);
+      const following = chooseNextRoadEdge(roadEdges, nextEdge.to, nextEdge.from, () =>
+        nextRandom(context),
+      );
+      data.nextRoadEdgeId = following?.id ?? '';
+    } else {
+      data.edgeProgress += remainingMove / edgeLength;
+    }
+
+    const currentEdge = edgeById.get(data.roadEdgeId);
+
+    if (!currentEdge) {
+      continue;
+    }
+
+    const currentLength = getRoadEdgeLength(map, currentEdge, context.nodesById);
+
+    if (data.insideJunction && data.edgeProgress * currentLength >= 1.8) {
+      data.insideJunction = false;
+      data.reservationNodeId = '';
+      data.arrivalTick = -1;
+    }
+
+    const position = positionOnRoadEdge(
+      map,
+      currentEdge,
+      data.edgeProgress,
+      data.lane,
+      context.nodesById,
+    );
+    car.entity.ref(Position).x = position.x;
+    car.entity.ref(Position).y = position.y;
     car.entity.ref(CarData).stopped = moveDistance <= 0.0001;
-    car.entity.ref(Position).x = routePosition.x;
-    car.entity.ref(Position).y = routePosition.y;
 
     if (moveDistance > 0) {
       context.carsMoved++;
     }
   }
   void world;
+}
+
+function addJunctionIntent(
+  intentsByJunction: Map<string, JunctionIntent[]>,
+  junctionId: string,
+  intent: JunctionIntent,
+): void {
+  const intents = intentsByJunction.get(junctionId) ?? [];
+  intents.push(intent);
+  intentsByJunction.set(junctionId, intents);
+}
+
+function findBusJunctionApproach(
+  context: SimulationContext,
+  map: CityMap,
+  bus: Readonly<{ routeIndex: number; edgeProgress: number }>,
+):
+  | {
+      nodeId: string;
+      distance: number;
+      routeDistance: number;
+      approachDirection: CardinalDirection;
+      exitDirection: CardinalDirection;
+    }
+  | undefined {
+  const points = getCachedBusRoutePoints(context, map, bus.routeIndex);
+  const routeDistance = getPolylineLength(points) * bus.edgeProgress;
+  let distanceFromStart = 0;
+
+  for (let index = 1; index < points.length - 1; index++) {
+    const previous = points[index - 1];
+    const junction = points[index];
+    const next = points[index + 1];
+
+    if (!previous || !junction || !next) {
+      continue;
+    }
+
+    distanceFromStart += distance(previous, junction);
+    const roadNode = context.roadNodesByPosition.get(`${junction.x},${junction.y}`);
+
+    if (!roadNode) {
+      continue;
+    }
+
+    const distanceToJunction = distanceFromStart - routeDistance;
+
+    if (distanceToJunction < 0 || distanceToJunction > 2.5) {
+      continue;
+    }
+
+    return {
+      nodeId: roadNode.id,
+      distance: distanceToJunction,
+      routeDistance: distanceFromStart,
+      approachDirection: directionBetweenPoints(previous, junction),
+      exitDirection: directionBetweenPoints(junction, next),
+    };
+  }
+
+  return undefined;
+}
+
+function directionBetweenPoints(from: Point2, to: Point2): CardinalDirection {
+  const deltaX = to.x - from.x;
+  const deltaY = to.y - from.y;
+
+  if (Math.abs(deltaX) > Math.abs(deltaY)) {
+    return deltaX > 0 ? 'east' : 'west';
+  }
+
+  return deltaY > 0 ? 'north' : 'south';
+}
+
+/** Rebuilds per-crosswalk requests once after all resident stage transitions. */
+function refreshCrossingOccupancy(context: SimulationContext): void {
+  for (const occupancy of context.crossingOccupancy.values()) {
+    occupancy.waitingCount = 0;
+    occupancy.crossingCount = 0;
+    occupancy.requestCount = 0;
+  }
+
+  const requestedCrosswalks: CityMap['crosswalks'][number][] = [];
+
+  for (const residentEntity of context.residentEntities) {
+    if (!residentEntity.isAlive) {
+      continue;
+    }
+
+    const resident = residentEntity.read(ResidentData);
+    const occupancy = context.crossingOccupancy.get(resident.crosswalkId);
+
+    if (!occupancy) {
+      continue;
+    }
+
+    if (resident.stage === 'curb-wait') {
+      occupancy.waitingCount++;
+
+      if (resident.curbWaitRemaining <= 0) {
+        occupancy.requestCount++;
+      }
+    } else if (resident.stage === 'crossing') {
+      occupancy.crossingCount++;
+      occupancy.requestCount++;
+    }
+  }
+
+  for (const [crosswalkId, occupancy] of context.crossingOccupancy) {
+    if (occupancy.requestCount === 0) {
+      continue;
+    }
+
+    const crosswalk = context.crosswalksById.get(crosswalkId);
+
+    if (crosswalk) {
+      requestedCrosswalks.push(crosswalk);
+    }
+  }
+
+  context.requestedCrosswalks = requestedCrosswalks;
 }
 
 /** Alights selected passengers first, then boards the FIFO queue within capacity. */
@@ -925,7 +1503,7 @@ function readFrame(
         current: toPose(position.x, position.y, 0),
         stage: resident.stage,
         state: resident.stage,
-        targetId: resident.targetNodeId,
+        targetId: resident.crosswalkId || resident.targetNodeId,
         stopId: map.stops[resident.originStopIndex]?.id,
         destinationId: map.stops[resident.destinationStopIndex]?.id,
         travelMode: resident.travelMode,
@@ -946,10 +1524,14 @@ function readFrame(
         kind: 'bus',
         previous: toPose(previous.x, previous.y, busRotation(previous, position)),
         current: toPose(position.x, position.y, busRotation(previous, position)),
-        state: bus.atStop ? 'at-stop' : 'driving',
+        state: bus.yielding ? 'yielding' : bus.atStop ? 'at-stop' : 'driving',
         targetId: map.stops[bus.nextRouteIndex]?.id,
         stopId: map.stops[bus.routeIndex]?.id,
         routeIndex: bus.routeIndex,
+        junctionId: bus.insideJunction ? bus.reservationNodeId : undefined,
+        junctionApproach: bus.insideJunction ? bus.reservationApproach : undefined,
+        junctionExit: bus.insideJunction ? bus.reservationExit : undefined,
+        insideJunction: bus.insideJunction,
         passengerCount: world.sources(OnBus, entity).length,
         capacity: context.runtime.busCapacity,
       });
@@ -963,8 +1545,14 @@ function readFrame(
         kind: 'car',
         previous: toPose(previous.x, previous.y, busRotation(previous, position)),
         current: toPose(position.x, position.y, busRotation(previous, position)),
-        state: car.stopped ? 'stopped' : 'driving',
-        routeIndex: car.routeIndex,
+        state: car.yielding ? 'yielding' : car.stopped ? 'stopped' : 'driving',
+        roadEdgeId: car.roadEdgeId,
+        nextRoadEdgeId: car.nextRoadEdgeId,
+        previousNodeId: car.previousNodeId,
+        junctionId: car.insideJunction ? car.reservationNodeId : undefined,
+        junctionApproach: car.insideJunction ? car.reservationApproach : undefined,
+        junctionExit: car.insideJunction ? car.reservationExit : undefined,
+        insideJunction: car.insideJunction,
       });
     });
 
@@ -983,10 +1571,19 @@ function readFrame(
     totalCapacity: context.busEntities.length * context.runtime.busCapacity,
   };
 
+  const crossings = map.crosswalks.map((crosswalk) => {
+    const occupancy = context.crossingOccupancy.get(crosswalk.id);
+    const waitingCount = occupancy?.waitingCount ?? 0;
+    const crossingCount = occupancy?.crossingCount ?? 0;
+    const phase = crossingCount > 0 ? 'crossing' : waitingCount > 0 ? 'curb-wait' : 'clear';
+    return { crosswalkId: crosswalk.id, phase, waitingCount, crossingCount } as const;
+  });
+
   return {
     map,
     alpha: Math.max(0, Math.min(1, alpha)),
     entities,
+    crossings,
     stats,
   };
 }
@@ -1065,8 +1662,8 @@ function getWalkPath(
 
     visited.add(currentId);
 
-    for (const edge of map.edges) {
-      if (edge.mode !== 'walk' || edge.from !== currentId || visited.has(edge.to)) {
+    for (const edge of context.walkEdgesByFrom.get(currentId) ?? []) {
+      if (visited.has(edge.to)) {
         continue;
       }
 
@@ -1135,15 +1732,12 @@ function updateTravelUtility(context: SimulationContext, entity: SimEntity, map:
   let rideDistance = 0;
 
   for (let hop = 0; hop < hopCount; hop++) {
-    const from = map.stops[(resident.originStopIndex + hop) % map.stops.length];
-    const to = map.stops[(resident.originStopIndex + hop + 1) % map.stops.length];
-
-    if (from && to) {
-      rideDistance += distance(from.position, to.position);
-    }
+    rideDistance += getPolylineLength(
+      getCachedBusRoutePoints(context, map, (resident.originStopIndex + hop) % map.stops.length),
+    );
   }
 
-  const routeDistance = getRouteLength(map);
+  const routeDistance = getRouteLength(context, map);
   const loopSeconds =
     routeDistance / context.runtime.busSpeed + map.stops.length * context.runtime.stopDwellSeconds;
   const expectedWait = loopSeconds / (2 * context.runtime.busCount);
@@ -1257,107 +1851,163 @@ function nearestStopIndex(map: CityMap, nodeId: string): number {
 }
 
 /** Returns the total length of the directed four-stop bus route. */
-function getRouteLength(map: CityMap): number {
+function getCachedBusRoutePoints(
+  context: SimulationContext,
+  map: CityMap,
+  routeIndex: number,
+): readonly Point2[] {
+  return context.busRoutePoints[routeIndex] ?? getBusRoutePoints(map, routeIndex);
+}
+
+function getRouteLength(context: SimulationContext, map: CityMap): number {
   let total = 0;
 
   for (let index = 0; index < map.stops.length; index++) {
-    const from = map.stops[index];
-    const to = map.stops[(index + 1) % map.stops.length];
-
-    if (from && to) {
-      total += distance(from.position, to.position);
-    }
+    total += getPolylineLength(getCachedBusRoutePoints(context, map, index));
   }
 
   return total;
 }
 
-/** Returns the current absolute route coordinate for a car. */
-function getCarRouteDistance(
+function getRoadEdgeLength(
   map: CityMap,
-  car: Readonly<{ routeIndex: number; edgeProgress: number }>,
+  edge: CityMap['edges'][number],
+  nodesById?: ReadonlyMap<string, CityMap['nodes'][number]>,
 ): number {
-  let routeDistance = 0;
+  const from = nodesById?.get(edge.from) ?? map.nodes.find((node) => node.id === edge.from);
+  const to = nodesById?.get(edge.to) ?? map.nodes.find((node) => node.id === edge.to);
+  return from && to ? distance(from.position, to.position) : edge.length;
+}
 
-  for (let index = 0; index < car.routeIndex; index++) {
-    const from = map.stops[index];
-    const to = map.stops[(index + 1) % map.stops.length];
+function directionOfRoadEdge(
+  map: CityMap,
+  edge: Pick<CityMap['edges'][number], 'from' | 'to'>,
+  nodesById?: ReadonlyMap<string, CityMap['nodes'][number]>,
+): CardinalDirection {
+  const from = nodesById?.get(edge.from) ?? map.nodes.find((node) => node.id === edge.from);
+  const to = nodesById?.get(edge.to) ?? map.nodes.find((node) => node.id === edge.to);
+
+  if (!from || !to) {
+    return 'north';
+  }
+
+  const deltaX = to.position.x - from.position.x;
+  const deltaY = to.position.y - from.position.y;
+
+  if (Math.abs(deltaX) > Math.abs(deltaY)) {
+    return deltaX > 0 ? 'east' : 'west';
+  }
+
+  return deltaY > 0 ? 'north' : 'south';
+}
+
+function directionVectorOfRoadEdge(
+  map: CityMap,
+  edge: CityMap['edges'][number],
+  nodesById?: ReadonlyMap<string, CityMap['nodes'][number]>,
+): Point2 {
+  const from = nodesById?.get(edge.from) ?? map.nodes.find((node) => node.id === edge.from);
+  const to = nodesById?.get(edge.to) ?? map.nodes.find((node) => node.id === edge.to);
+
+  if (!from || !to) {
+    return { x: 0, y: 1 };
+  }
+
+  const length = Math.max(0.0001, distance(from.position, to.position));
+  return {
+    x: (to.position.x - from.position.x) / length,
+    y: (to.position.y - from.position.y) / length,
+  };
+}
+
+function positionOnRoadEdge(
+  map: CityMap,
+  edge: CityMap['edges'][number],
+  progress: number,
+  laneOffset: number,
+  nodesById?: ReadonlyMap<string, CityMap['nodes'][number]>,
+): Point2 {
+  const from = nodesById?.get(edge.from) ?? map.nodes.find((node) => node.id === edge.from);
+  const to = nodesById?.get(edge.to) ?? map.nodes.find((node) => node.id === edge.to);
+
+  if (!from || !to) {
+    return { x: 0, y: 0 };
+  }
+
+  const clampedProgress = Math.max(0, Math.min(1, progress));
+  const dx = to.position.x - from.position.x;
+  const dy = to.position.y - from.position.y;
+  const length = Math.max(0.0001, Math.hypot(dx, dy));
+
+  return {
+    x: from.position.x + dx * clampedProgress - (dy / length) * laneOffset,
+    y: from.position.y + dy * clampedProgress + (dx / length) * laneOffset,
+  };
+}
+
+/** Returns the ordered polyline for one bus and car route segment. */
+function getBusRoutePoints(map: CityMap, routeIndex: number): Point2[] {
+  const from = map.stops[routeIndex];
+  const to = map.stops[(routeIndex + 1) % map.stops.length];
+
+  if (!from || !to) {
+    return [{ x: 0, y: 0 }];
+  }
+
+  const edge = map.edges.find(
+    (candidate) =>
+      candidate.mode === 'bus' && candidate.from === from.nodeId && candidate.to === to.nodeId,
+  );
+  return [from.position, ...(edge?.via ?? []), to.position];
+}
+
+/** Measures the length of an ordered route polyline. */
+function getPolylineLength(points: readonly Point2[]): number {
+  let total = 0;
+
+  for (let index = 1; index < points.length; index++) {
+    const from = points[index - 1];
+    const to = points[index];
 
     if (from && to) {
-      routeDistance += distance(from.position, to.position);
+      total += distance(from, to);
     }
   }
 
-  const from = map.stops[car.routeIndex];
-  const to = map.stops[(car.routeIndex + 1) % map.stops.length];
-
-  if (from && to) {
-    routeDistance += distance(from.position, to.position) * car.edgeProgress;
-  }
-
-  return routeDistance;
+  return Math.max(total, 0.0001);
 }
 
-/** Returns a car pose on the road graph with a lateral lane offset. */
-function getRoutePosition(
-  map: CityMap,
-  routeDistance: number,
-  laneOffset: number,
-): { routeIndex: number; edgeProgress: number; x: number; y: number } {
-  const routeLength = getRouteLength(map);
-  let remaining = ((routeDistance % routeLength) + routeLength) % routeLength;
+/** Finds a position at a distance along a route polyline, with optional lane offset. */
+function pointOnPolyline(points: readonly Point2[], routeDistance: number, laneOffset = 0): Point2 {
+  let remaining = routeDistance;
 
-  for (let index = 0; index < map.stops.length; index++) {
-    const from = map.stops[index];
-    const to = map.stops[(index + 1) % map.stops.length];
+  for (let index = 1; index < points.length; index++) {
+    const from = points[index - 1];
+    const to = points[index];
 
     if (!from || !to) {
       continue;
     }
 
-    const dx = to.position.x - from.position.x;
-    const dy = to.position.y - from.position.y;
-    const length = Math.sqrt(dx * dx + dy * dy);
+    const length = distance(from, to);
 
-    if (remaining <= length || index === map.stops.length - 1) {
-      const edgeProgress = Math.min(1, remaining / length);
-      const normalX = -dy / length;
-      const normalY = dx / length;
-
+    if (remaining <= length || index === points.length - 1) {
+      const progress = Math.min(1, remaining / Math.max(length, 0.0001));
+      const normalX = -(to.y - from.y) / Math.max(length, 0.0001);
+      const normalY = (to.x - from.x) / Math.max(length, 0.0001);
       return {
-        routeIndex: index,
-        edgeProgress,
-        x: from.position.x + dx * edgeProgress + normalX * laneOffset,
-        y: from.position.y + dy * edgeProgress + normalY * laneOffset,
+        x: from.x + (to.x - from.x) * progress + normalX * laneOffset,
+        y: from.y + (to.y - from.y) * progress + normalY * laneOffset,
       };
     }
 
     remaining -= length;
   }
 
-  const first = map.stops[0];
-  return {
-    routeIndex: 0,
-    edgeProgress: 0,
-    x: first?.position.x ?? 0,
-    y: first?.position.y ?? 0,
-  };
+  return points.at(-1) ?? { x: 0, y: 0 };
 }
 
 /** Checks the deterministic fixed-cycle signal phase for a route stop. */
-function isSignalGreen(context: SimulationContext, map: CityMap, stopIndex: number): boolean {
-  const stop = map.stops[stopIndex];
-  const signal = stop ? map.signals.find((entry) => entry.nodeId === stop.nodeId) : undefined;
-
-  if (!signal) {
-    return true;
-  }
-
-  const time = context.tick * context.runtime.fixedStepSeconds + signal.offsetSeconds;
-  const phase = ((time % signal.cycleSeconds) + signal.cycleSeconds) % signal.cycleSeconds;
-  return phase < signal.greenSeconds;
-}
-
 /** Normalizes settings and rejects invalid simulation configuration. */
 function normalizeConfig(config: CitySimulationConfig): RuntimeConfig {
   const normalized = {
@@ -1373,7 +2023,7 @@ function normalizeConfig(config: CitySimulationConfig): RuntimeConfig {
 
   if (
     normalized.residentCount < 1 ||
-    normalized.busCount < 1 ||
+    normalized.busCount < 0 ||
     normalized.busCapacity < 1 ||
     normalized.fixedStepSeconds <= 0 ||
     normalized.residentWalkSpeed <= 0 ||

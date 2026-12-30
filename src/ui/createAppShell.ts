@@ -52,8 +52,8 @@ export function createAppShell(root: HTMLElement): AppShell {
             <div class="config-grid">
               <label>Seed<input id="seed-input" type="number" min="0" max="4294967295" value="23" /></label>
               <label>Residents<input id="resident-count-input" type="number" min="1" max="2000" value="16" /></label>
-              <label>Buses<input id="bus-count-input" type="number" min="1" max="12" value="1" /></label>
-              <label>Cars<input id="car-count-input" type="number" min="0" max="500" value="0" /></label>
+              <label>Buses<input id="bus-count-input" type="number" min="1" max="12" value="2" /></label>
+              <label>Cars<input id="car-count-input" type="number" min="0" max="500" value="15" /></label>
               <label>Stops<select id="stop-count-select"><option value="4">4</option><option value="6">6</option></select></label>
             </div>
             <button class="button-secondary apply-config" id="apply-config-button" type="button">Apply counts</button>
