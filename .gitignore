@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-primary/
+dist-pages/
+coverage/
+.profiles/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example

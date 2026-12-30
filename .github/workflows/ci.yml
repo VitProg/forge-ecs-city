@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@12.31.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test simulation
+        run: pnpm test
+
+      - name: Build default base
+        run: pnpm build
+
+      - name: Build primary site base
+        run: pnpm build:primary
+
+      - name: Build GitHub Pages base
+        run: pnpm build:pages
+
+      - name: Upload Pages build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages
+          path: dist-pages
+          if-no-files-found: error

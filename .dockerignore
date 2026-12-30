@@ -1,0 +1,9 @@
+.git
+.profiles
+node_modules
+coverage
+dist
+dist-pages
+*.log
+.env
+.env.*
