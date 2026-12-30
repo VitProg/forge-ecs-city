@@ -1,32 +1,34 @@
+import { normalizeConfig, type RuntimeConfig } from '../app/config';
+import { CityMovementFeature } from '../features/movement/movement-feature';
+import { CityMapFeature } from '../features/city-map/city-map-feature';
+import { createPedestriansFeature } from '../features/pedestrians/pedestrians-feature';
+import { createTrafficFeature } from '../features/traffic/traffic-feature';
+import { createTransitFeature } from '../features/transit/transit-feature';
+import { createSimulationLifecycleFeature } from '../features/simulation/simulation-lifecycle-feature';
+import type { CarRoutePlan, SimulationContext } from '../features/contracts/context';
+import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/travel-utility-domain';
 import { Position, PreviousPosition } from '../features/movement/components/position';
 import { NodeData } from '../features/city-map/components/node-data';
 import { ResidentData } from '../features/pedestrians/components/resident-data';
 import { TravelUtility } from '../features/pedestrians/components/travel-utility';
 import { ResidentTag } from '../features/pedestrians/tags/resident-tag';
-import type { TravelMode, ResidentPurpose, ResidentStage } from '../features/pedestrians/contracts';
+import type { ResidentPurpose, ResidentStage } from '../features/pedestrians/contracts';
 import { BusData } from '../features/transit/components/bus-data';
 import { CarData } from '../features/traffic/components/car-data';
 import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relations';
-import { all, createFeature, createWorld, type Entity, type World } from '@forge-ecs/core';
-import {
-  createUtilityAI,
-  defineUtilityAction,
-  defineUtilityChannel,
-  defineUtilityDomain,
-  type UtilityAiController,
-} from '@forge-ecs/utility-ai';
-import { createSpatialIndex, type SpatialIndex } from '@forge-ecs/spatial';
+import { all, createWorld, type Entity, type World } from '@forge-ecs/core';
+import { createUtilityAI } from '@forge-ecs/utility-ai';
+import { createSpatialIndex } from '@forge-ecs/spatial';
 import {
   createPedestrianCrowdIndex,
   PedestrianQueueSlots,
   pedestrianRadius,
   pedestrianSeparation,
   queueSlotPosition,
-  type PedestrianCrowdIndex,
 } from './pedestrian-crowd';
 import { createInitialResidentPlacements } from './resident-initialization';
 import { distanceToCrosswalk, vehicleOverlapsCrosswalk } from './crosswalk-geometry';
-import { createWaitWatchdog, type WaitWatchdog } from './wait-watchdog';
+import { createWaitWatchdog } from './wait-watchdog';
 import type {
   CityBlockRecord,
   CityMap,
@@ -35,7 +37,6 @@ import type {
   CitySimulationConfig,
   CityStats,
   Point2,
-  RenderEntityKind,
   RenderEntityRecord,
   RenderPose,
   RenderStopRecord,
@@ -50,7 +51,6 @@ import {
   getPriorityYieldReason,
   constrainFollowerAdvance,
   prepareTrafficPath,
-  type PreparedTrafficPath,
   chooseRoadDestinationPlan,
   chooseNextRoadEdge,
   junctionPathsConflict,
@@ -75,126 +75,6 @@ const TRAFFIC_RECOVERY_BODY_GAP = 0.05;
 type SimulationWorld = World;
 type SimEntity = Entity;
 
-const WalkTravelAction = defineUtilityAction({
-  name: 'Walk',
-  score({ entity }) {
-    return entity.read(TravelUtility).walkScore;
-  },
-  enter({ entity }) {
-    applyTravelMode(entity, 'walk');
-  },
-  update({ entity }) {
-    applyTravelMode(entity, 'walk');
-  },
-});
-const BusTravelAction = defineUtilityAction({
-  name: 'Bus',
-  score({ entity }) {
-    return entity.read(TravelUtility).busScore;
-  },
-  enter({ entity }) {
-    applyTravelMode(entity, 'bus');
-  },
-  update({ entity }) {
-    applyTravelMode(entity, 'bus');
-  },
-});
-const TravelChoiceChannel = defineUtilityChannel({
-  name: 'Travel mode',
-  actions: [WalkTravelAction, BusTravelAction],
-  thinkIntervalSeconds: 0,
-  switchThreshold: 0.001,
-});
-const ResidentDomain = defineUtilityDomain({
-  name: 'Resident intent',
-  channels: [TravelChoiceChannel],
-});
-
-interface RuntimeConfig {
-  seed: number;
-  residentCount: number;
-  busCount: number;
-  busCapacity: number;
-  fixedStepSeconds: number;
-  residentWalkSpeed: number;
-  busSpeed: number;
-  stopDwellSeconds: number;
-  carCount: number;
-  stopCount: 4 | 6;
-  citySize: 4 | 6 | 8;
-}
-
-interface SimulationContext {
-  readonly nodesById: ReadonlyMap<string, CityMap['nodes'][number]>;
-  readonly roadNodesByPosition: ReadonlyMap<string, CityMap['nodes'][number]>;
-  readonly edgesById: ReadonlyMap<string, CityMap['edges'][number]>;
-  readonly crosswalksById: ReadonlyMap<string, CityMap['crosswalks'][number]>;
-  readonly nodeEntities: Map<string, SimEntity>;
-  readonly stopEntities: readonly SimEntity[];
-  readonly busEntities: readonly SimEntity[];
-  readonly residentEntities: readonly SimEntity[];
-  readonly carEntities: readonly SimEntity[];
-  readonly residentRows: ReadonlyMap<
-    number,
-    { entity: SimEntity; data: ReturnType<typeof ResidentData.create> }
-  >;
-  readonly walkRoutes: ReturnType<typeof createWalkingRouteIndex>;
-  readonly walkEdgesByFrom: ReadonlyMap<string, readonly CityMap['edges'][number][]>;
-  readonly roadEdgesById: ReadonlyMap<string, CityMap['edges'][number]>;
-  readonly busRoutePoints: readonly (readonly Point2[])[];
-  readonly carPlans: Map<number, CarRoutePlan>;
-  readonly trafficPaths: Map<number, readonly Point2[]>;
-  readonly preparedTrafficPaths: WeakMap<readonly Point2[], PreparedTrafficPath>;
-  readonly exposedResidents: SimEntity[];
-  crowdReady: boolean;
-  readonly pedestrianCrowd: PedestrianCrowdIndex;
-  readonly waitWatchdog: WaitWatchdog;
-  readonly pedestrianQueueSlots: PedestrianQueueSlots;
-  readonly walkEdgesByPair: ReadonlyMap<string, CityMap['edges'][number]>;
-  readonly crossingOccupancy: Map<string, CrossingOccupancy>;
-  requestedCrosswalks: readonly CityMap['crosswalks'][number][];
-  activeCrosswalks: readonly CityMap['crosswalks'][number][];
-  readonly downstreamBlocked: Set<string>;
-  readonly junctionWaitReasons: Map<string, VehicleWaitReason>;
-  readonly junctionStopDistances: Map<string, number>;
-  readonly spatial: SpatialIndex;
-  readonly travelAI: UtilityAiController<readonly [typeof TravelChoiceChannel]>;
-  readonly runtime: RuntimeConfig;
-  randomState: number;
-  tick: number;
-  sequence: number;
-  completedTrips: number;
-  completedTransitTrips: number;
-  selectedEntity: { kind: RenderEntityKind | 'stop'; id: number } | undefined;
-  carsMoved: number;
-}
-
-interface CrossingOccupancy {
-  waitingCount: number;
-  crossingCount: number;
-  requestCount: number;
-}
-
-interface CarRoutePlan {
-  readonly goalNodeId: string;
-  readonly edgeIds: readonly string[];
-  cursor: number;
-}
-
-const DEFAULT_CONFIG: RuntimeConfig = {
-  seed: 1,
-  residentCount: 16,
-  busCount: 2,
-  busCapacity: 8,
-  fixedStepSeconds: 1 / 30,
-  residentWalkSpeed: 1.5,
-  busSpeed: 5,
-  stopDwellSeconds: 1.25,
-  carCount: 15,
-  stopCount: 6,
-  citySize: 4,
-};
-
 /** Creates a seeded headless city simulation backed by ForgeECS. */
 export function createCitySimulation(config: CitySimulationConfig = {}): CitySimulation {
   let runtime = normalizeConfig(config);
@@ -213,18 +93,47 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
     context: SimulationContext;
   } => {
     const ecs = createWorld();
+    const contextRef: { current: SimulationContext | undefined } = { current: undefined };
+    const getContext = (): SimulationContext => {
+      const current = contextRef.current;
 
-    ecs.types
-      .component(Position)
-      .component(PreviousPosition)
-      .component(NodeData)
-      .component(TravelUtility)
-      .component(ResidentData)
-      .component(BusData)
-      .component(CarData)
-      .relation(WaitingAt)
-      .relation(OnBus)
-      .tag(ResidentTag);
+      if (!current) {
+        throw new Error('Simulation context is not ready yet');
+      }
+
+      return current;
+    };
+
+    ecs
+      .addFeature(CityMovementFeature)
+      .addFeature(CityMapFeature)
+      .addFeature(
+        createPedestriansFeature({
+          map,
+          getContext,
+          moveResidents,
+          syncResidentSpatialIndex,
+        }),
+      )
+      .addFeature(
+        createTransitFeature({
+          map,
+          getContext,
+          moveBuses,
+          syncPassengersToBuses,
+          processBusStops,
+        }),
+      )
+      .addFeature(
+        createTrafficFeature({
+          map,
+          getContext,
+          refreshCrossingOccupancy,
+          resolveJunctionTraffic,
+          moveCars,
+        }),
+      )
+      .addFeature(createSimulationLifecycleFeature({ map, getContext, updateWaitWatchdogs }));
 
     const spatial = createSpatialIndex(ecs, {
       position: Position,
@@ -234,6 +143,10 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       cellSize: 4,
     });
     const travelAI = createUtilityAI(ecs, ResidentDomain, -100);
+
+    // The world is registered before generation starts. Updates run only after assembly.
+    // Each runtime owns its temporary decisions; no state is shared between worlds.
+    ecs.initialize();
 
     const nodeEntities = new Map<string, SimEntity>();
     const nodesById = new Map(map.nodes.map((node) => [node.id, node]));
@@ -585,7 +498,7 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       }
     }
 
-    const runtimeContext: SimulationContext = {
+    contextRef.current = {
       nodesById,
       roadNodesByPosition,
       edgesById,
@@ -629,6 +542,7 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       spatial,
       travelAI,
       runtime: settings,
+      junctionDecisions: new Map(),
       randomState: settings.seed >>> 0,
       tick: 0,
       // Initial stop queues already use resident indices as their arrival order.
@@ -638,50 +552,7 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       selectedEntity: undefined,
       carsMoved: 0,
     };
-
-    // Each runtime owns its temporary decisions; no state is shared between worlds.
-    let junctionDecisions: ReturnType<typeof resolveJunctionTraffic> = new Map();
-    const SimulationFeature = createFeature({
-      registerSystems(currentWorld) {
-        currentWorld.systems.addUpdate(() => {
-          runtimeContext.tick++;
-          runtimeContext.trafficPaths.clear();
-        }, 0);
-        currentWorld.systems.addUpdate((dt, current) => {
-          updateWaitWatchdogs(runtimeContext, map, dt, current);
-        }, 10);
-        currentWorld.systems.addUpdate((_dt, current) => {
-          copyCurrentPositions(current);
-        }, 20);
-        currentWorld.systems.addUpdate((dt, current) => {
-          moveResidents(runtimeContext, current, map, dt);
-        }, 30);
-        currentWorld.systems.addUpdate(() => {
-          refreshCrossingOccupancy(runtimeContext);
-        }, 40);
-        currentWorld.systems.addUpdate(() => {
-          junctionDecisions = resolveJunctionTraffic(runtimeContext, map);
-        }, 50);
-        currentWorld.systems.addUpdate((dt, current) => {
-          moveBuses(runtimeContext, current, map, dt, junctionDecisions);
-        }, 60);
-        currentWorld.systems.addUpdate((_dt, current) => {
-          syncPassengersToBuses(runtimeContext, current);
-          runtimeContext.trafficPaths.clear();
-        }, 70);
-        currentWorld.systems.addUpdate((dt, current) => {
-          moveCars(runtimeContext, current, map, dt, junctionDecisions);
-        }, 80);
-        currentWorld.systems.addUpdate((dt, current) => {
-          processBusStops(runtimeContext, current, map, dt);
-        }, 90);
-        currentWorld.systems.addUpdate(() => {
-          syncResidentSpatialIndex(runtimeContext);
-        }, 100);
-      },
-    });
-    ecs.addFeature(SimulationFeature);
-    ecs.initialize();
+    const runtimeContext = getContext();
 
     for (const resident of residentEntities) {
       spatial.update(resident);
@@ -873,29 +744,6 @@ function updateWaitWatchdogs(
       bus.atStop,
     );
   }
-}
-
-/** Copies live positions to their interpolation previous positions. */
-function copyCurrentPositions(world: SimulationWorld): void {
-  world.query(all(Position, PreviousPosition)).forEachColumns((ids, position, previous) => {
-    const x = position.x;
-    const y = position.y;
-    const previousX = previous.x;
-    const previousY = previous.y;
-    for (const id of ids) {
-      previousX[id] = x[id];
-      previousY[id] = y[id];
-    }
-  });
-  world.query(all(BusData)).forEachStableComponents((bus) => {
-    bus.previousRotationY = bus.rotationY;
-  });
-  world.query(all(CarData)).forEachStableComponents((car) => {
-    car.previousRotationY = car.rotationY;
-  });
-  world.query(all(ResidentData)).forEachStableComponents((resident) => {
-    resident.previousRotationY = resident.rotationY;
-  });
 }
 
 /** Refreshes the world-owned spatial index after each complete simulation tick. */
@@ -3238,26 +3086,6 @@ function updateTravelUtility(context: SimulationContext, entity: SimEntity, map:
   entity.ref(TravelUtility).busScore = busScore;
 }
 
-/** Applies a selected Utility AI travel action to the resident's next route. */
-function applyTravelMode(entity: SimEntity, mode: TravelMode): void {
-  const resident = entity.ref(ResidentData);
-
-  if (resident.stage !== 'choosing') {
-    return;
-  }
-
-  resident.travelMode = mode;
-
-  if (mode === 'bus') {
-    resident.targetNodeId = resident.originStopNodeId;
-    resident.stage = 'walking-to-stop';
-    return;
-  }
-
-  resident.targetNodeId = resident.destinationNodeId;
-  resident.stage = 'walking-to-destination';
-}
-
 /** Measures the shortest reachable pedestrian route distance. */
 function shortestWalkDistance(
   routes: ReturnType<typeof createWalkingRouteIndex>,
@@ -3796,42 +3624,6 @@ function pointOnPolyline(points: readonly Point2[], routeDistance: number, laneO
 }
 
 /** Checks the deterministic fixed-cycle signal phase for a route stop. */
-/** Normalizes settings and rejects invalid simulation configuration. */
-function normalizeConfig(config: CitySimulationConfig): RuntimeConfig {
-  const normalized = {
-    ...DEFAULT_CONFIG,
-    ...config,
-  };
-
-  for (const [key, value] of Object.entries(normalized)) {
-    if (!Number.isFinite(value)) {
-      throw new RangeError(`${key} must be finite`);
-    }
-  }
-
-  if (
-    normalized.residentCount < 1 ||
-    normalized.busCount < 0 ||
-    normalized.busCapacity < 1 ||
-    normalized.fixedStepSeconds <= 0 ||
-    normalized.residentWalkSpeed <= 0 ||
-    normalized.busSpeed <= 0 ||
-    normalized.stopDwellSeconds < 0 ||
-    normalized.carCount < 0 ||
-    (normalized.stopCount !== 4 && normalized.stopCount !== 6) ||
-    (normalized.citySize !== 4 && normalized.citySize !== 6 && normalized.citySize !== 8)
-  ) {
-    throw new RangeError('City simulation settings are outside supported ranges');
-  }
-
-  normalized.residentCount = Math.floor(normalized.residentCount);
-  normalized.busCount = Math.floor(normalized.busCount);
-  normalized.busCapacity = Math.floor(normalized.busCapacity);
-  normalized.carCount = Math.floor(normalized.carCount);
-  normalized.seed = normalized.seed >>> 0;
-  return normalized;
-}
-
 /** Creates an isolated xorshift PRNG for one simulation world. */
 function createRandom(seed: number): () => number {
   let state = seed >>> 0 || 0x9e3779b9;
