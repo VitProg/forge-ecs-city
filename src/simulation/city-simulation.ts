@@ -700,7 +700,8 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       runtime: settings,
       randomState: settings.seed >>> 0,
       tick: 0,
-      sequence: 0,
+      // Initial stop queues already use resident indices as their arrival order.
+      sequence: settings.residentCount,
       completedTrips: 0,
       completedTransitTrips: 0,
       selectedEntity: undefined,

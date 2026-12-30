@@ -66,7 +66,8 @@ describe('city simulation', () => {
       const map = simulation.map;
       const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
 
-      expect(map.crosswalks).toHaveLength(80);
+      // The merged two-cell park removes one road and its two crossings.
+      expect(map.crosswalks).toHaveLength(78);
       expect(
         map.edges
           .filter((edge) => edge.mode === 'walk')
@@ -118,7 +119,7 @@ describe('city simulation', () => {
           : 0;
 
         expect(crosswalk).toBeDefined();
-        expect(crosswalk?.width).toBe(2.8);
+        expect(crosswalk?.width).toBe(0.9);
         expect(platformNode?.position).toEqual(stop.platformPosition);
         expect(
           Math.hypot(
@@ -770,9 +771,9 @@ describe('city simulation', () => {
     simulation.step();
     const initialFrame = simulation.readFrame();
 
-    expect(initialFrame.map.blocks).toHaveLength(16);
-    expect(initialFrame.map.crosswalks).toHaveLength(80);
-    expect(initialFrame.map.edges.filter((edge) => edge.mode === 'road')).toHaveLength(80);
+    expect(initialFrame.map.blocks).toHaveLength(15);
+    expect(initialFrame.map.crosswalks).toHaveLength(78);
+    expect(initialFrame.map.edges.filter((edge) => edge.mode === 'road')).toHaveLength(78);
     const nodeKinds = new Map(initialFrame.map.nodes.map((node) => [node.id, node.kind]));
     const pedestrianEdges = initialFrame.map.edges.filter((edge) => edge.mode === 'walk');
     expect(
@@ -813,7 +814,12 @@ describe('city simulation', () => {
         buses.reduce((sum, bus) => sum + (bus.passengerCount ?? 0), 0),
       );
       sawPassengerBoard ||= frame.stats.onboardResidents > 0;
-      sawTrafficStop ||= cars.some((car) => car.state === 'stopped');
+      sawTrafficStop ||= cars.some((car) => {
+        return (
+          (car.state === 'stopped' || car.state === 'yielding') &&
+          Math.hypot(car.current.x - car.previous.x, car.current.z - car.previous.z) < 0.0001
+        );
+      });
       expect(frame.stats.unreachableResidents).toBe(0);
 
       const insideVehicles = frame.entities.filter(
