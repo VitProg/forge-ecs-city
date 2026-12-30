@@ -116,6 +116,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     preference: 'webgpu',
     background: '#aabac2',
     antialias: true,
+    resolution: Math.min(globalThis.devicePixelRatio || 1, 2),
+    autoDensity: true,
     resizeTo: host,
     autoStart: false,
   });
