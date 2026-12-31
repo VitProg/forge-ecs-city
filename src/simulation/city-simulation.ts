@@ -79,6 +79,11 @@ import type {
 } from '../shared/contracts';
 import { createFixedCityMap } from './city-map';
 import { createWalkingRouteIndex } from './walking-route-index';
+import {
+  observePedestrianAttempt,
+  resetPedestrianRecoveryRoute,
+  resetPedestrianStallTimer,
+} from './pedestrian-recovery';
 import type { GenerationWorkProgress } from '../features/generation/generation-task-controller';
 import {
   constrainFollowerAdvance,
@@ -670,6 +675,8 @@ export function* createCitySimulationGenerator(
             currentTripOnBus: placement?.stage === 'riding',
             currentTripAlighted: false,
             arrivalDelay: 0,
+            stalledWalkSeconds: 0,
+            recoveryFadeRemaining: 0,
             buildingDwellRemaining:
               placement?.stage === 'inside-building' ? (placement.dwellSeconds ?? 5) : 0,
           })
@@ -1105,7 +1112,6 @@ function updateWaitWatchdogs(
         resident.stage === 'walking-to-stop' ||
         resident.stage === 'walking-to-destination' ||
         resident.stage === 'crossing';
-      const waiting = resident.stage === 'curb-wait' || resident.stage === 'waiting';
       const path = walking ? getResidentWalkPath(context, resident) : [];
       const from = context.nodesById.get(path[0] ?? '');
       const to = context.nodesById.get(path[1] ?? '');
@@ -1123,7 +1129,7 @@ function updateWaitWatchdogs(
           : resident.stage + ':' + resident.currentNodeId,
         progress,
         dt,
-        !walking && !waiting,
+        !walking,
       );
     }
   });
@@ -1155,7 +1161,7 @@ function updateWaitWatchdogs(
 /** Refreshes the world-owned spatial index after each complete simulation tick. */
 function syncResidentSpatialIndex(context: SimulationContext): void {
   for (const resident of context.residentEntities) {
-    if (resident.isAlive) {
+    if (resident.isAlive && resident.read(ResidentData).recoveryFadeRemaining <= 0) {
       context.spatial.update(resident);
     }
   }
@@ -1183,7 +1189,11 @@ function moveResidents(
       ? 1
       : 0;
     const stage = residentEntity.read(ResidentData).stage;
-    if (stage === 'riding' || stage === 'inside-building') {
+    if (
+      stage === 'riding' ||
+      stage === 'inside-building' ||
+      residentEntity.read(ResidentData).recoveryFadeRemaining > 0
+    ) {
       context.pedestrianCrowd.remove(residentEntity);
     } else {
       context.pedestrianCrowd.update(residentEntity);
@@ -1262,17 +1272,24 @@ function moveResidents(
   for (const entity of residents) {
     const resident = entity.ref(ResidentData);
 
-    if (resident.stage === 'waiting' && context.waitWatchdog.isRecovering(entity.id)) {
-      const stop = map.stops[resident.originStopIndex];
-      const stopEntity = context.stopEntities[resident.originStopIndex];
-      if (stop && stopEntity) {
-        entity.unlink(WaitingAt, stopEntity);
-        context.pedestrianQueueSlots.release(stop.id, entity.id);
+    if (resident.recoveryFadeRemaining > 0) {
+      const recoveryStep = observePedestrianAttempt(resident, 0, 0, dt);
+      if (recoveryStep === 'relocate') {
+        if (!relocateStalledResident(context, map, entity)) {
+          resident.recoveryFadeRemaining = Math.min(0.001, Math.max(dt, 0.001));
+          context.pedestrianCrowd.remove(entity);
+          context.spatial.remove(entity);
+        }
       }
-      resident.travelMode = 'walk';
-      resident.stage = 'walking-to-destination';
-      resident.targetNodeId = resident.destinationNodeId;
-      resident.nextWalkNodeId = '';
+      continue;
+    }
+
+    const isWalking =
+      resident.stage === 'walking-to-stop' ||
+      resident.stage === 'walking-to-destination' ||
+      resident.stage === 'crossing';
+    if (!isWalking) {
+      resetPedestrianStallTimer(resident);
     }
 
     if (resident.stage === 'curb-wait') {
@@ -1423,6 +1440,21 @@ function moveResidents(
     position.y = resolved.y;
     const displacementX = resolved.x - previousPosition.x;
     const displacementY = resolved.y - previousPosition.y;
+    const recoveryStep = observePedestrianAttempt(
+      resident,
+      Math.hypot(desiredMovement.x, desiredMovement.y),
+      Math.hypot(displacementX, displacementY),
+      dt,
+    );
+    if (recoveryStep === 'fadeout') {
+      context.pedestrianCrowd.remove(entity);
+      context.spatial.remove(entity);
+      const exposedIndex = context.exposedResidents.indexOf(entity);
+      if (exposedIndex >= 0) {
+        context.exposedResidents.splice(exposedIndex, 1);
+      }
+      continue;
+    }
     if (Math.hypot(displacementX, displacementY) > 0.0001) {
       resident.rotationY = rotationYFromPlanarDirection({ x: displacementX, y: displacementY });
     }
@@ -2770,11 +2802,84 @@ function findSafeBuildingExitPosition(
   );
 }
 
+/** Relocates a stalled walker to a free sidewalk point with a route to its current goal. */
+function relocateStalledResident(
+  context: SimulationContext,
+  map: CityMap,
+  residentEntity: SimEntity,
+): boolean {
+  const resident = residentEntity.ref(ResidentData);
+  const currentNodeId = resident.currentNodeId;
+  const targetNodeId = resident.targetNodeId;
+  if (!targetNodeId) {
+    return false;
+  }
+  const sidewalkNodes = map.nodes.filter(
+    (node) =>
+      node.kind === 'sidewalk' &&
+      Number.isFinite(context.walkRoutes.distance(currentNodeId, node.id)),
+  );
+  if (sidewalkNodes.length === 0) {
+    return false;
+  }
+
+  const startIndex = Math.floor(nextRandom(context) * sidewalkNodes.length);
+  for (let offset = 0; offset < sidewalkNodes.length; offset += 1) {
+    const candidate = sidewalkNodes[(startIndex + offset) % sidewalkNodes.length];
+    if (!candidate) {
+      continue;
+    }
+    const route = context.walkRoutes.path(candidate.id, targetNodeId);
+    const nextNodeId = route[1];
+    if (!nextNodeId) {
+      continue;
+    }
+    const freePosition = findSafeWalkExitPosition(
+      context,
+      candidate.id,
+      residentEntity,
+      nextNodeId,
+    );
+    if (!freePosition) {
+      continue;
+    }
+
+    for (let index = 0; index < map.stops.length; index += 1) {
+      const stop = map.stops[index];
+      const stopEntity = context.stopEntities[index];
+      if (stop && stopEntity) {
+        residentEntity.unlink(WaitingAt, stopEntity);
+        context.pedestrianQueueSlots.release(stop.id, residentEntity.id);
+      }
+    }
+    for (const crosswalk of map.crosswalks) {
+      context.pedestrianQueueSlots.release(crosswalk.id, residentEntity.id);
+    }
+    for (const busEntity of context.busEntities) {
+      residentEntity.unlink(OnBus, busEntity);
+    }
+
+    resetPedestrianRecoveryRoute(resident, candidate.id, nextNodeId, targetNodeId);
+    const position = residentEntity.ref(Position);
+    position.x = freePosition.x;
+    position.y = freePosition.y;
+    context.pedestrianCrowd.update(residentEntity);
+    context.spatial.update(residentEntity);
+    const exposedIndex = context.exposedResidents.indexOf(residentEntity);
+    if (exposedIndex >= 0) {
+      context.exposedResidents.splice(exposedIndex, 1);
+    }
+    return true;
+  }
+  return false;
+}
+
 /** Finds a free sidewalk position before exposing a resident leaving a bus or building. */
 function findSafeWalkExitPosition(
   context: SimulationContext,
   entranceNodeId: string,
   residentEntity: SimEntity,
+  requiredNextNodeId?: string,
 ): (Point2 & { readonly nextNodeId: string }) | undefined {
   const entrance = context.nodesById.get(entranceNodeId);
   if (!entrance) {
@@ -2782,7 +2887,7 @@ function findSafeWalkExitPosition(
   }
   const radius = pedestrianRadius(context.runtime.seed, residentEntity.id);
   const outgoing = (context.walkEdgesByFrom.get(entrance.id) ?? [])
-    .filter((edge) => !edge.crosswalkId)
+    .filter((edge) => !edge.crosswalkId && (!requiredNextNodeId || edge.to === requiredNextNodeId))
     .slice()
     .sort((left, right) => left.id.localeCompare(right.id));
   for (const edge of outgoing) {

@@ -30,4 +30,6 @@ export const ResidentData = component(() => ({
   currentTripAlighted: false,
   arrivalDelay: 0,
   buildingDwellRemaining: 0,
+  stalledWalkSeconds: 0,
+  recoveryFadeRemaining: 0,
 }));

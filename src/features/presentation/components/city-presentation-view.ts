@@ -1,5 +1,5 @@
 import { component } from '@forge-ecs/core';
-import type { Mesh3D } from '@pixi/3d';
+import type { BaseMaterial3D, Mesh3D } from '@pixi/3d';
 import type {
   CityPrefab,
   CrosswalkPrefabParts,
@@ -59,6 +59,11 @@ export interface CityPresentationViewData {
   appliedBodyColor: number | undefined;
   bridgeOwned: boolean;
   bridgeReady: boolean;
+  residentFadeMaterials?: {
+    readonly meshes: readonly Mesh3D[];
+    readonly originals: readonly BaseMaterial3D[];
+    readonly copies: readonly BaseMaterial3D[];
+  };
 }
 
 /** Releases an entity-owned model without touching renderer-shared geometry or materials. */
@@ -87,6 +92,9 @@ export const CityPresentationView = component<CityPresentationViewData>(
       }
       view.model = undefined;
       view.selectionOutline = undefined;
+      view.selectionOutlineEnabled = false;
+      view.residentFadeMaterials?.copies.forEach((material) => material.destroy());
+      view.residentFadeMaterials = undefined;
       view.bridgeOwned = false;
       view.bridgeReady = false;
     },
