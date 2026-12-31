@@ -1,7 +1,7 @@
 import { Container3D } from '@pixi/3d';
 import { all, type Entity, type World } from '@forge-ecs/core';
 import { Pixi3DSelectionClearRequest, Pixi3DSelectionRequest } from '@forge-ecs/pixi-3d';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createCityPresentationFeature,
@@ -55,17 +55,18 @@ describe('City presentation readiness', () => {
       }
     });
     expect(target).toBeDefined();
+    const outline = target!.read(CityPresentationView).selectionOutline;
+    expect(outline?.length).toBeGreaterThan(0);
+    const enablePass = vi.spyOn(outline![0]!, 'enablePass');
+    const disablePass = vi.spyOn(outline![0]!, 'disablePass');
+
     world?.sendEvent(Pixi3DSelectionRequest, { target: target!.gid });
     simulation.readFrame();
-
-    const outline = target!.read(CityPresentationView).selectionOutline;
-    expect(outline).toHaveLength(4);
-    expect(outline?.every((mesh) => mesh.visible)).toBe(true);
-    expect(outline?.[0]?.scale.x).toBeGreaterThan(1);
+    expect(enablePass).toHaveBeenCalledWith('outline');
 
     world?.sendEvent(Pixi3DSelectionClearRequest, {});
     simulation.readFrame();
-    expect(outline?.every((mesh) => !mesh.visible)).toBe(true);
+    expect(disablePass).toHaveBeenCalledWith('outline');
 
     simulation.dispose();
     presentation.dispose();

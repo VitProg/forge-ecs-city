@@ -54,7 +54,8 @@ export type CityPresentationModel =
 /** Runtime model and owner-local selection overlay for one City view entity. */
 export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
-  selectionOutline?: readonly [Mesh3D, Mesh3D, Mesh3D, Mesh3D];
+  selectionOutline?: readonly Mesh3D[];
+  selectionOutlineEnabled?: boolean;
   appliedBodyColor: number | undefined;
   bridgeOwned: boolean;
   bridgeReady: boolean;
@@ -65,6 +66,7 @@ export const CityPresentationView = component<CityPresentationViewData>(
   () => ({
     model: undefined,
     selectionOutline: undefined,
+    selectionOutlineEnabled: false,
     appliedBodyColor: undefined,
     bridgeOwned: false,
     bridgeReady: false,
@@ -74,6 +76,7 @@ export const CityPresentationView = component<CityPresentationViewData>(
     clone: () => ({
       model: undefined,
       selectionOutline: undefined,
+      selectionOutlineEnabled: false,
       appliedBodyColor: undefined,
       bridgeOwned: false,
       bridgeReady: false,

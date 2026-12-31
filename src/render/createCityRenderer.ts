@@ -7,6 +7,7 @@ import {
   SphereGeometry,
   View3D,
 } from '@pixi/3d';
+import { OutlinePass } from '@pixi/3d/extras';
 import type { Pointer3DEvent } from '@pixi/3d';
 import { Application } from 'pixi.js';
 import type { FeatureDef } from '@forge-ecs/core';
@@ -84,6 +85,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 
   const view = new View3D({
     autoResize: true,
+    passes: [new OutlinePass({ width: 0.045, color: SELECTION_COLOR })],
     shadowQuality: window.matchMedia('(max-width: 720px)').matches ? 'low' : 'medium',
     shadowFilter: 'pcf',
     environment: {

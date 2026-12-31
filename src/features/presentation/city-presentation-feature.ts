@@ -51,7 +51,7 @@ import type { CityGroundVisualData } from '../city-map/components/ground-visual'
 import { CityEntranceVisual } from '../city-map/components/entrance-visual';
 import type { CityEntranceVisualData } from '../city-map/components/entrance-visual';
 import { NodeData } from '../city-map/components/node-data';
-import { createStaticSelectionOutline } from './static-selection-outline';
+import { getStaticSelectionMeshes } from './static-selection-outline';
 import {
   createBusPrefab,
   createCarPrefab,
@@ -992,100 +992,20 @@ function syncStaticSelectionOutline(entity: Entity, options: CityPresentationFea
   }
 
   if (!view.selectionOutline) {
-    const bounds = readStaticSelectionBounds(entity, model.kind);
-    view.selectionOutline = createStaticSelectionOutline(
-      options.resources,
-      model.prefab.root,
-      bounds,
-    );
+    view.selectionOutline = getStaticSelectionMeshes(model.prefab.root);
   }
   const selected = options.getSelection();
   const isSelected = selected?.kind === model.kind && selected.id === entity.id;
-  for (const mesh of view.selectionOutline) {
-    mesh.visible = isSelected;
+  if (view.selectionOutlineEnabled !== isSelected) {
+    for (const mesh of view.selectionOutline) {
+      if (isSelected) {
+        mesh.enablePass('outline');
+      } else {
+        mesh.disablePass('outline');
+      }
+    }
+    view.selectionOutlineEnabled = isSelected;
   }
-}
-
-function readStaticSelectionBounds(
-  entity: Entity,
-  kind: Exclude<CityPresentationModel['kind'], CityActorPresentationKind | 'stop'>,
-): { width: number; depth: number; elevation: number; centerX?: number; centerZ?: number } {
-  if (kind === 'house' || kind === 'office') {
-    const visual = entity.read(CityStaticVisual);
-    return visual.kind === 'house' || visual.kind === 'office'
-      ? { width: visual.width, depth: visual.depth, elevation: 0.075 }
-      : { width: 0.72, depth: 0.72, elevation: 0.06 };
-  }
-  if (kind === 'tree') {
-    return { width: 1.25, depth: 1.25, elevation: 0.06 };
-  }
-  if (kind === 'streetlight') {
-    return { width: 0.72, depth: 0.72, elevation: 0.06 };
-  }
-  if (kind === 'park') {
-    const visual = entity.read(CityParkVisual);
-    return { width: visual.width, depth: visual.depth, elevation: 0.26 };
-  }
-  if (kind === 'road-surface') {
-    const visual = entity.read(CityRoadSurfaceVisual);
-    return {
-      width: visual.length,
-      depth: visual.width,
-      elevation: visual.elevation + visual.thickness / 2 + 0.035,
-    };
-  }
-  if (kind === 'road-junction') {
-    return { width: 2.8, depth: 2.8, elevation: 0.055 };
-  }
-  if (kind === 'crosswalk') {
-    const visual = entity.read(CityCrosswalkVisual);
-    return visual.orientation === 'horizontal'
-      ? { width: visual.crossingLength, depth: visual.width, elevation: 0.075 }
-      : { width: visual.width, depth: visual.crossingLength, elevation: 0.075 };
-  }
-  if (kind === 'ground') {
-    const visual = entity.read(CityGroundVisual);
-    return { width: visual.width, depth: visual.depth, elevation: -0.075 };
-  }
-
-  const visual = entity.read(CityEntranceVisual);
-  const segments = [
-    {
-      x: visual.accessPathOffsetX,
-      z: visual.accessPathOffsetZ,
-      length: visual.accessPathLength,
-      rotationY: visual.accessPathRotationY,
-      width: 0.48,
-    },
-    {
-      x: visual.blockPathOffsetX,
-      z: visual.blockPathOffsetZ,
-      length: visual.blockPathLength,
-      rotationY: visual.blockPathRotationY,
-      width: 0.42,
-    },
-  ];
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  for (const segment of segments) {
-    const halfLength = segment.length / 2;
-    const halfWidth = segment.width / 2;
-    const extentX = Math.abs(Math.cos(segment.rotationY)) * halfLength + halfWidth;
-    const extentZ = Math.abs(Math.sin(segment.rotationY)) * halfLength + halfWidth;
-    minX = Math.min(minX, segment.x - extentX);
-    maxX = Math.max(maxX, segment.x + extentX);
-    minZ = Math.min(minZ, segment.z - extentZ);
-    maxZ = Math.max(maxZ, segment.z + extentZ);
-  }
-  return {
-    width: maxX - minX,
-    depth: maxZ - minZ,
-    elevation: 0.18,
-    centerX: (minX + maxX) / 2,
-    centerZ: (minZ + maxZ) / 2,
-  };
 }
 
 function createStaticModel(
