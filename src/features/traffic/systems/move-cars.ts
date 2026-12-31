@@ -3,7 +3,7 @@ import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contrac
 import type { CarRoutePlan, SimulationContext } from '../../contracts/context';
 import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../../../simulation/traffic-policy';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position } from '@forge-ecs/movement';
+import { Position, Rotation } from '@forge-ecs/movement';
 import { CarData } from '../components/car-data';
 
 const CAR_HALF_LENGTH = 0.8;
@@ -316,13 +316,13 @@ export function moveCars(
         if (nextPosition && nextDirection) {
           car.entity.ref(Position).x = nextPosition.x;
           car.entity.ref(Position).y = nextPosition.y;
-          data.rotationY = rotationYFromPlanarDirection(nextDirection);
+          car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(nextDirection);
         }
       } else {
         const turnSample = sampleTurnPath(turnPath, data.turnProgress);
         car.entity.ref(Position).x = turnSample.position.x;
         car.entity.ref(Position).y = turnSample.position.y;
-        data.rotationY = rotationYFromPlanarDirection(turnSample.tangent);
+        car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(turnSample.tangent);
       }
 
       data.stopped = moveDistance <= 0.0001;
@@ -380,13 +380,13 @@ export function moveCars(
         if (nextPosition && nextDirection) {
           car.entity.ref(Position).x = nextPosition.x;
           car.entity.ref(Position).y = nextPosition.y;
-          data.rotationY = rotationYFromPlanarDirection(nextDirection);
+          car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(nextDirection);
         }
       } else {
         const turnSample = sampleTurnPath(turnPath, data.turnProgress);
         car.entity.ref(Position).x = turnSample.position.x;
         car.entity.ref(Position).y = turnSample.position.y;
-        data.rotationY = rotationYFromPlanarDirection(turnSample.tangent);
+        car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(turnSample.tangent);
       }
 
       data.stopped = moveDistance <= 0.0001;
@@ -423,7 +423,7 @@ export function moveCars(
     car.entity.ref(Position).y = position.y;
     if (moveDistance > 0) {
       const direction = directionVectorOfRoadEdge(map, currentEdge, context.nodesById);
-      data.rotationY = rotationYFromPlanarDirection(direction);
+      car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(direction);
     }
     car.entity.ref(CarData).stopped = moveDistance <= 0.0001;
 

@@ -10,8 +10,6 @@ export const BusData = component(() => ({
   yielding: false,
   waitReason: undefined as VehicleWaitReason | undefined,
   deadlockReleaseTick: -1,
-  rotationY: 0,
-  previousRotationY: 0,
   arrivalTick: -1,
   stallSinceTick: -1,
   reservationNodeId: '',

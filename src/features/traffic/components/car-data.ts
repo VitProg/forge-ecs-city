@@ -20,6 +20,4 @@ export const CarData = component(() => ({
   reservationExit: 'north' as CardinalDirection,
   insideJunction: false,
   turnProgress: -1,
-  rotationY: 0,
-  previousRotationY: 0,
 }));

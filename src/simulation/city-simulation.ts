@@ -16,7 +16,7 @@ import {
 import { createSimulationLifecycleFeature } from '../features/simulation/simulation-lifecycle-feature';
 import type { CarRoutePlan, SimulationContext } from '../features/contracts/context';
 import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/travel-utility-domain';
-import { Position, PreviousPosition } from '@forge-ecs/movement';
+import { Position, PreviousPosition, PreviousRotation, Rotation } from '@forge-ecs/movement';
 import { NodeData } from '../features/city-map/components/node-data';
 import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
 import { CityStopVisual } from '../features/city-map/components/city-stop-visual';
@@ -592,6 +592,8 @@ export function* createCitySimulationGenerator(
           .newEntity()
           .set(Position, { x: position.x, y: position.y })
           .set(PreviousPosition, { x: position.x, y: position.y })
+          .set(Rotation, { angle: -initialRotation })
+          .set(PreviousRotation, { angle: -initialRotation })
           .set(BusData, {
             routeIndex,
             nextRouteIndex: (routeIndex + 1) % map.stops.length,
@@ -601,8 +603,6 @@ export function* createCitySimulationGenerator(
             yielding: false,
             waitReason: undefined,
             deadlockReleaseTick: -1,
-            rotationY: initialRotation,
-            previousRotationY: initialRotation,
             arrivalTick: -1,
             stallSinceTick: -1,
             reservationNodeId: '',
@@ -681,6 +681,8 @@ export function* createCitySimulationGenerator(
           .newEntity()
           .set(Position, { x: roadPosition.x, y: roadPosition.y })
           .set(PreviousPosition, { x: roadPosition.x, y: roadPosition.y })
+          .set(Rotation, { angle: -initialRotation })
+          .set(PreviousRotation, { angle: -initialRotation })
           .set(CarData, {
             speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0xca71, 0.95, 1.05),
             roadEdgeId: roadEdge.id,
@@ -700,8 +702,6 @@ export function* createCitySimulationGenerator(
             reservationExit: 'north',
             insideJunction: false,
             turnProgress: -1,
-            rotationY: initialRotation,
-            previousRotationY: initialRotation,
           });
 
         carEntities.push(car);
@@ -1347,7 +1347,8 @@ function isCrosswalkSafe(
     const isBus = context.busEntities.includes(vehicle);
     const data = isBus ? vehicle.read(BusData) : vehicle.read(CarData);
     const halfLength = isBus ? BUS_HALF_LENGTH : CAR_HALF_LENGTH;
-    const heading = { x: Math.cos(data.rotationY), y: -Math.sin(data.rotationY) };
+    const rotationY = -vehicle.read(Rotation).angle;
+    const heading = { x: Math.cos(rotationY), y: -Math.sin(rotationY) };
     if (vehicleOverlapsCrosswalk(vehicle.read(Position), heading, halfLength, crosswalk)) {
       return false;
     }
@@ -1538,8 +1539,8 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
       continue;
     }
     const otherBus = context.busEntities.includes(other);
-    const data = otherBus ? other.read(BusData) : other.read(CarData);
-    const heading = { x: Math.cos(data.rotationY), y: -Math.sin(data.rotationY) };
+    const rotationY = -other.read(Rotation).angle;
+    const heading = { x: Math.cos(rotationY), y: -Math.sin(rotationY) };
     if (heading.x * exitDirection.x + heading.y * exitDirection.y < 0.7) {
       continue;
     }
@@ -1821,13 +1822,13 @@ function readFrame(
     });
 
   world
-    .query(all(Position, PreviousPosition, BusData))
-    .forEachEntityComponents((entity, position, previous, bus) => {
+    .query(all(Position, PreviousPosition, Rotation, PreviousRotation, BusData))
+    .forEachEntityComponents((entity, position, previous, rotation, previousRotation, bus) => {
       entities.push({
         id: entity.id,
         kind: 'bus',
-        previous: toPose(previous.x, previous.y, bus.previousRotationY),
-        current: toPose(position.x, position.y, bus.rotationY),
+        previous: toPose(previous.x, previous.y, -previousRotation.angle),
+        current: toPose(position.x, position.y, -rotation.angle),
         state: bus.yielding ? 'yielding' : bus.atStop ? 'at-stop' : 'driving',
         waitReason: bus.waitReason,
         selected: context.selectedEntity?.kind === 'bus' && context.selectedEntity.id === entity.id,
@@ -1844,13 +1845,13 @@ function readFrame(
     });
 
   world
-    .query(all(Position, PreviousPosition, CarData))
-    .forEachEntityComponents((entity, position, previous, car) => {
+    .query(all(Position, PreviousPosition, Rotation, PreviousRotation, CarData))
+    .forEachEntityComponents((entity, position, previous, rotation, previousRotation, car) => {
       entities.push({
         id: entity.id,
         kind: 'car',
-        previous: toPose(previous.x, previous.y, car.previousRotationY),
-        current: toPose(position.x, position.y, car.rotationY),
+        previous: toPose(previous.x, previous.y, -previousRotation.angle),
+        current: toPose(position.x, position.y, -rotation.angle),
         state: car.yielding ? 'yielding' : car.stopped ? 'stopped' : 'driving',
         waitReason: car.waitReason,
         selected: context.selectedEntity?.kind === 'car' && context.selectedEntity.id === entity.id,
@@ -2177,8 +2178,8 @@ function isSafeInitialTrafficPosition(
       continue;
     }
     const isBus = busIds.has(vehicle.id);
-    const data = isBus ? vehicle.read(BusData) : vehicle.read(CarData);
-    const otherDirection = { x: Math.cos(data.rotationY), y: -Math.sin(data.rotationY) };
+    const rotationY = -vehicle.read(Rotation).angle;
+    const otherDirection = { x: Math.cos(rotationY), y: -Math.sin(rotationY) };
     if (direction.x * otherDirection.x + direction.y * otherDirection.y < 0.7) {
       continue;
     }

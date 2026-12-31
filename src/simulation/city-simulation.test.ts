@@ -311,6 +311,7 @@ describe('city simulation', () => {
       const dy = to.position.y - from.position.y;
       const direction =
         Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : dy > 0 ? 'north' : 'south';
+      expect(car.current.rotationY).toBeCloseTo(Math.atan2(-dy, dx), 6);
       const rightX = -dy;
       const rightZ = dx;
       const displacementX = car.current.x - from.position.x;

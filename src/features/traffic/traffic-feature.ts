@@ -1,4 +1,3 @@
-import { copyCarRotationSystem } from './systems/copy-car-rotation-system';
 import { createFeature, createSystem } from '@forge-ecs/core';
 import type { SystemDefinition, World } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
@@ -30,7 +29,6 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
       ecs.types.component(CarData);
     },
     registerSystems(ecs): void {
-      ecs.systems.addUpdate(copyCarRotationSystem, 20);
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext },

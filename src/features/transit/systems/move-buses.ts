@@ -3,7 +3,7 @@ import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { SimulationContext } from '../../contracts/context';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position } from '@forge-ecs/movement';
+import { Position, Rotation } from '@forge-ecs/movement';
 import { BusData } from '../components/bus-data';
 
 const BUS_HALF_LENGTH = 1.1;
@@ -241,7 +241,7 @@ export function moveBuses(
     const routePosition = pointOnPolyline(points, nextRouteDistance);
     if (moveDistance > 0) {
       const direction = directionOnPolyline(points, nextRouteDistance);
-      bus.rotationY = rotationYFromPlanarDirection(direction);
+      entity.ref(Rotation).angle = -rotationYFromPlanarDirection(direction);
     }
     const position = entity.ref(Position);
     position.x = routePosition.x;

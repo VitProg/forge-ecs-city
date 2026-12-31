@@ -1,4 +1,3 @@
-import { copyBusRotationSystem } from './systems/copy-bus-rotation-system';
 import { createFeature, createSystem } from '@forge-ecs/core';
 import type { SystemDefinition, World } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
@@ -33,7 +32,6 @@ export function createTransitFeature(options: TransitFeatureOptions) {
       ecs.types.component(BusData).relation(WaitingAt).relation(OnBus);
     },
     registerSystems(ecs): void {
-      ecs.systems.addUpdate(copyBusRotationSystem, 20);
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext; map: CityMap },

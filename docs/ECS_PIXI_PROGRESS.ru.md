@@ -171,8 +171,8 @@ createFixedCityMapGenerator действительно останавливае�
 
 ## Текущий checkpoint City
 
-City использует shared movement для `Position`/`PreviousPosition` и shared line sampling только на автомобильных поворотах; движение, единая history system, bus paths и остальная маршрутная логика пока остаются City-owned.
-Динамические сущности, house/tree/office volumes, shelters и фонари проходят через ECS с лимитом 32 views за кадр; roads, props и office windows остаются renderer-owned, а остальные shared packages ещё не подключены.
+Shared movement владеет `Position`/`PreviousPosition` и `Rotation`/`PreviousRotation` машин и автобусов с общей history system; общий line sampling используется только на автомобильных поворотах, остальное движение и маршруты остаются City-owned.
+Динамические сущности, house/tree/office volumes, shelters и фонари проходят через ECS с лимитом 32 views за кадр; roads, props и office windows остаются renderer-owned, остальные shared packages ещё не подключены.
 
 ## Подключение опубликованного movement
 

@@ -4,7 +4,7 @@ import { BusData } from '../transit/components/bus-data';
 import { ResidentData } from '../pedestrians/components/resident-data';
 import { ResidentTag } from '../pedestrians/tags/resident-tag';
 import { CarData } from '../traffic/components/car-data';
-import { Position, PreviousPosition } from '@forge-ecs/movement';
+import { Position, PreviousPosition, PreviousRotation, Rotation } from '@forge-ecs/movement';
 import { pedestrianBodyScale, pedestrianClothingColor } from '../../render/pedestrian-layout';
 import { carPaintColor } from '../../render/vehicle-layout';
 import { pedestrianRadius } from '../../simulation/pedestrian-crowd';
@@ -66,10 +66,10 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
         ecs.query(all(Position, ResidentTag, ResidentData)).forEach((entity) => {
           syncEntity(entity, 'resident', alpha, options);
         });
-        ecs.query(all(Position, CarData)).forEach((entity) => {
+        ecs.query(all(Position, Rotation, PreviousRotation, CarData)).forEach((entity) => {
           syncEntity(entity, 'car', alpha, options);
         });
-        ecs.query(all(Position, BusData)).forEach((entity) => {
+        ecs.query(all(Position, Rotation, PreviousRotation, BusData)).forEach((entity) => {
           syncEntity(entity, 'bus', alpha, options);
         });
 
@@ -341,14 +341,16 @@ function syncPose(
     rotationY = interpolateAngle(resident.previousRotationY, resident.rotationY, t);
     model.prefab.root.visible = resident.stage !== 'inside-building';
   } else if (kind === 'bus') {
-    const bus = entity.read(BusData);
+    const rotation = entity.read(Rotation);
+    const previousRotation = entity.read(PreviousRotation);
 
-    rotationY = interpolateAngle(bus.previousRotationY, bus.rotationY, t);
+    rotationY = interpolateAngle(-previousRotation.angle, -rotation.angle, t);
     model.prefab.root.visible = true;
   } else {
-    const car = entity.read(CarData);
+    const rotation = entity.read(Rotation);
+    const previousRotation = entity.read(PreviousRotation);
 
-    rotationY = interpolateAngle(car.previousRotationY, car.rotationY, t);
+    rotationY = interpolateAngle(-previousRotation.angle, -rotation.angle, t);
     model.prefab.root.visible = true;
   }
 
