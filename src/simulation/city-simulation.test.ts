@@ -5,6 +5,9 @@ import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
 import { createFixedCityMap } from './city-map';
 import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
+import { createCityRoadSurfaceLayout } from '../features/city-map/road-surface-layout';
+import { createCityParkVisualLayout } from '../features/city-map/park-visual-layout';
+import { createCityCrosswalkVisualLayout } from '../features/city-map/crosswalk-visual-layout';
 
 describe('city simulation', () => {
   it('cancels a staged replacement without disposing the active runtime', () => {
@@ -490,9 +493,15 @@ describe('city simulation', () => {
     expect(frame.stats.waitingResidents).toBe(countForStage('waiting'));
     expect(frame.stats.onboardResidents).toBe(countForStage('riding'));
     const staticVisualCount = createCityStaticVisualLayout(simulation.map).length;
+    const roadSurfaceCount = createCityRoadSurfaceLayout(simulation.map).length;
+    const parkVisualCount = createCityParkVisualLayout(simulation.map).length;
+    const crosswalkVisualCount = createCityCrosswalkVisualLayout(simulation.map).length;
     expect(frame.stats.ecsEntities).toBe(
       simulation.map.nodes.length +
         staticVisualCount +
+        roadSurfaceCount +
+        parkVisualCount +
+        crosswalkVisualCount +
         frame.stats.residents +
         frame.stats.buses +
         frame.stats.cars,

@@ -27,9 +27,12 @@ import { CityRoadSurfaceVisual } from '../city-map/components/road-surface-visua
 import type { CityRoadSurfaceVisualData } from '../city-map/components/road-surface-visual';
 import { CityParkVisual } from '../city-map/components/park-visual';
 import type { CityParkVisualData } from '../city-map/components/park-visual';
+import { CityCrosswalkVisual } from '../city-map/components/crosswalk-visual';
+import type { CityCrosswalkVisualData } from '../city-map/components/crosswalk-visual';
 import {
   createBusPrefab,
   createCarPrefab,
+  createCrosswalkPrefab,
   createHousePrefab,
   createOfficePrefab,
   createParkPrefab,
@@ -62,7 +65,7 @@ export interface CityPresentationFeatureOptions {
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
-  /** Maximum number of missing static, park, and stop roots created per render pass. */
+  /** Maximum number of missing static, park, crosswalk, and stop roots per render pass. */
   readonly staticCreationBudget?: number;
 }
 
@@ -122,6 +125,19 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
         let remainingCreations = staticCreationBudget;
         ecs
+          .query(all(Position, CityCrosswalkVisual), none(CityPresentationView))
+          .forEach((entity) => {
+            if (remainingCreations <= 0) {
+              return;
+            }
+
+            syncCrosswalkEntity(entity, entity.read(CityCrosswalkVisual), options);
+            remainingCreations -= 1;
+          });
+        ecs.query(all(Position, CityCrosswalkVisual, CityPresentationView)).forEach((entity) => {
+          syncCrosswalkPose(entity);
+        });
+        ecs
           .query(all(Position, Rotation, CityParkVisual), none(CityPresentationView))
           .forEach((entity) => {
             if (remainingCreations <= 0) {
@@ -161,6 +177,60 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
       }, 1000);
     },
   });
+}
+
+function syncCrosswalkEntity(
+  entity: Entity,
+  visual: CityCrosswalkVisualData,
+  options: CityPresentationFeatureOptions,
+): void {
+  let view = entity.tryGet(CityPresentationView);
+
+  if (view?.model && view.model.kind !== 'crosswalk') {
+    entity.delete(CityPresentationView);
+    view = undefined;
+  }
+
+  if (!view) {
+    entity.set(CityPresentationView, {
+      model: undefined,
+      appliedBodyColor: undefined,
+      bridgeOwned: false,
+    });
+    view = entity.ref(CityPresentationView);
+  }
+
+  if (!view.model) {
+    const model = {
+      kind: 'crosswalk' as const,
+      prefab: createCrosswalkPrefab(options.resources, visual),
+    };
+
+    try {
+      view.model = model;
+      model.prefab.root.eventMode = 'passive';
+      options.parent.addChild(model.prefab.root);
+    } catch (error) {
+      view.model = undefined;
+      model.prefab.dispose();
+      throw error;
+    }
+  }
+
+  syncCrosswalkPose(entity);
+}
+
+function syncCrosswalkPose(entity: Entity): void {
+  const model = entity.tryGet(CityPresentationView)?.model;
+
+  if (!model || model.kind !== 'crosswalk') {
+    return;
+  }
+
+  const position = entity.read(Position);
+  model.prefab.root.position.set(position.x, 0, position.y);
+  model.prefab.root.rotation.y = 0;
+  model.prefab.root.visible = true;
 }
 
 function syncParkEntity(

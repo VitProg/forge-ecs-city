@@ -16,6 +16,8 @@ export { createRoadSurfacePrefab } from './road-surfaces';
 export type { RoadSurfacePrefab, RoadSurfacePrefabParts } from './road-surfaces';
 export { createParkPrefab } from './park';
 export type { ParkPrefab, ParkPrefabParts } from './park';
+export { createCrosswalkPrefab } from './crosswalk';
+export type { CrosswalkPrefab, CrosswalkPrefabParts } from './crosswalk';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

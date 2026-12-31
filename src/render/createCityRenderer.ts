@@ -12,11 +12,6 @@ import type { FeatureDef } from '@forge-ecs/core';
 
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
-import {
-  crosswalkStripeCount,
-  crosswalkStripeRotation,
-  ROAD_MARKING_LAYOUT,
-} from './road-markings';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
 import { outerSidewalkCornerSegments, roadJunctions } from './road-layout';
 import { segmentWorldTransform } from './segment-transform';
@@ -44,7 +39,6 @@ const PALETTE = {
   coral: 0xe27d61,
   blue: 0x6da6b6,
   ink: 0x17211f,
-  white: 0xf3efe4,
   line: 0x7bc7ad,
   plant: 0x647f5b,
   plantLight: 0x84976a,
@@ -354,37 +348,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             );
           }
         }
-      }
-    }
-
-    for (const crosswalk of map.crosswalks) {
-      const dx = crosswalk.to.x - crosswalk.from.x;
-      const dz = crosswalk.to.y - crosswalk.from.y;
-      const crossingLength = Math.hypot(dx, dz);
-      if (crossingLength === 0) {
-        continue;
-      }
-      const crossingX = dx / crossingLength;
-      const crossingZ = dz / crossingLength;
-      const stripeCount = crosswalkStripeCount(crossingLength);
-      const stripeAngle = crosswalkStripeRotation(crosswalk.orientation);
-      for (let stripe = 0; stripe < stripeCount; stripe += 1) {
-        const distanceAlongCrossing = ((stripe + 1) * crossingLength) / (stripeCount + 1);
-        addBox(
-          `crossing-${crosswalk.id}-${stripe}`,
-          PALETTE.white,
-          {
-            x: crosswalk.from.x + crossingX * distanceAlongCrossing,
-            y: 0.04,
-            z: crosswalk.from.y + crossingZ * distanceAlongCrossing,
-          },
-          {
-            x: Math.min(ROAD_MARKING_LAYOUT.crosswalkStripeLength, crosswalk.width),
-            y: 0.035,
-            z: ROAD_MARKING_LAYOUT.crosswalkStripeThickness,
-          },
-          stripeAngle,
-        );
       }
     }
 

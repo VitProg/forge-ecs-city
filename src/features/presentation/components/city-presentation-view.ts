@@ -1,6 +1,7 @@
 import { component } from '@forge-ecs/core';
 import type {
   CityPrefab,
+  CrosswalkPrefabParts,
   HousePrefabParts,
   OfficePrefabParts,
   ParkPrefabParts,
@@ -14,7 +15,16 @@ import type {
 
 /** Dynamic and static City visual kinds stored in direct ECS-owned views. */
 export type CityPresentationKind =
-  'resident' | 'car' | 'bus' | 'house' | 'office' | 'tree' | 'park' | 'stop' | 'streetlight';
+  | 'resident'
+  | 'car'
+  | 'bus'
+  | 'house'
+  | 'office'
+  | 'tree'
+  | 'park'
+  | 'crosswalk'
+  | 'stop'
+  | 'streetlight';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
 
 /** Typed model instance owned by one City actor entity. */
@@ -25,6 +35,7 @@ export type CityPresentationModel =
   | { readonly kind: 'office'; readonly prefab: CityPrefab<OfficePrefabParts> }
   | { readonly kind: 'tree'; readonly prefab: CityPrefab<TreePrefabParts> }
   | { readonly kind: 'park'; readonly prefab: CityPrefab<ParkPrefabParts> }
+  | { readonly kind: 'crosswalk'; readonly prefab: CityPrefab<CrosswalkPrefabParts> }
   | { readonly kind: 'stop'; readonly prefab: CityPrefab<ShelterPrefabParts> }
   | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
   | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };
