@@ -23,6 +23,7 @@ import type {
 import { vehicleLocalToWorld, vehicleScale } from './vehicle-layout';
 import type { CityMap, CityRenderFrame, RenderEntityKind, RenderPose } from '../shared/contracts';
 import type { CityPresentationKind } from '../features/presentation/components/city-presentation-view';
+import type { FrameProfileSnapshot } from './frame-profile';
 
 const SELECTION_COLOR = 0x7bc7ad;
 
@@ -43,6 +44,7 @@ export interface SceneMeshStats {
 export interface CityRenderer {
   beginMapStage(map: CityMap, generationId: number): CityPresentationStage;
   render(frame: CityRenderFrame, selection?: SceneSelection): void;
+  updateProfile(snapshot: FrameProfileSnapshot): void;
   getSceneMeshStats(): SceneMeshStats;
   setEntityPickHandler(handler: (selection: SceneSelection | undefined) => void): void;
   fitCity(): void;
@@ -64,7 +66,11 @@ interface RendererPresentationStage extends CityPresentationStage {
 }
 
 /** Creates the 3D city scene and its touch-friendly orbit camera. */
-export async function createCityRenderer(host: HTMLElement): Promise<CityRenderer> {
+export async function createCityRenderer(
+  host: HTMLElement,
+  options: { readonly profile?: boolean } = {},
+): Promise<CityRenderer> {
+  const profileEnabled = options.profile === true;
   const app = new Application();
   await app.init({
     preference: 'webgpu',
@@ -80,6 +86,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   host.appendChild(app.canvas);
   const fpsBadge = document.createElement('div');
   fpsBadge.className = 'render-fps';
+  fpsBadge.classList.toggle('render-profile', profileEnabled);
   fpsBadge.textContent = 'Render FPS —';
   host.appendChild(fpsBadge);
 
@@ -125,6 +132,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
   let fpsWindowStartedAt = performance.now();
   let fpsWindowFrames = 0;
+  let latestRenderFps = 0;
 
   const material = (color: number): Material3D => {
     let value = materials.get(color);
@@ -530,6 +538,29 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         updateFrameRate();
       }
     },
+    updateProfile(snapshot) {
+      if (!profileEnabled) {
+        return;
+      }
+      const shortMetric = (metric: FrameProfileSnapshot['rafDeltaMs']): string =>
+        `${metric.averageMs.toFixed(1)}/${metric.p95Ms.toFixed(1)}/${metric.maxMs.toFixed(1)}`;
+      const shortStages = (stat: 'averageMs' | 'p95Ms'): string =>
+        [
+          snapshot.updateMs[stat],
+          snapshot.simulationMs[stat],
+          snapshot.readFrameMs[stat],
+          snapshot.renderMs[stat],
+          snapshot.uiMs[stat],
+        ]
+          .map((value) => value.toFixed(1))
+          .join('/');
+      fpsBadge.textContent = [
+        `Render ${latestRenderFps} FPS · ${rendererName} · GPU time unavailable`,
+        `RAF avg/p95/max ${shortMetric(snapshot.rafDeltaMs)} ms · ${snapshot.visibility} · ${snapshot.simulationRunning ? 'sim on' : 'sim paused'}`,
+        `CPU avg U/S/Read/Render/UI ${shortStages('averageMs')} ms`,
+        `CPU p95 U/S/Read/Render/UI ${shortStages('p95Ms')} ms`,
+      ].join('\n');
+    },
     getSceneMeshStats() {
       let sceneMeshes = 0;
       let visibleMeshes = 0;
@@ -594,7 +625,11 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       return;
     }
     const framesPerSecond = Math.round((fpsWindowFrames * 1000) / elapsed);
-    fpsBadge.textContent = `Render ${framesPerSecond} FPS`;
+    if (profileEnabled) {
+      latestRenderFps = framesPerSecond;
+    } else {
+      fpsBadge.textContent = `Render ${framesPerSecond} FPS`;
+    }
     fpsWindowStartedAt = now;
     fpsWindowFrames = 0;
   }

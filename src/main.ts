@@ -8,6 +8,7 @@ import { createCitySimulationGenerator } from './simulation/city-simulation';
 import { createGenerationTaskController } from './features/generation/generation-task-controller';
 import { createCityMapGenerationContext } from './features/generation/city-map-generation-feature';
 import { createCityDevtoolsHost } from './features/devtools/city-devtools';
+import { FrameProfileSampler } from './render/frame-profile';
 import type {
   CityRenderFrame,
   CitySimulation,
@@ -29,6 +30,9 @@ const shell = createAppShell(root, { embedded });
 const cityTitle = root.querySelector<HTMLElement>('#city-title');
 const stopList = root.querySelector<HTMLElement>('#stop-list');
 const UI_INTERVAL_SECONDS = 0.18;
+const profileEnabled = new URLSearchParams(window.location.search).get('profile') === '1';
+const frameProfileSampler = profileEnabled ? new FrameProfileSampler() : undefined;
+let lastProfileSnapshotTimestamp = 0;
 let renderer: Awaited<ReturnType<typeof createCityRenderer>> | undefined;
 let simulation: CitySimulation | undefined;
 const mapGeneration = createCityMapGenerationContext({
@@ -398,7 +402,7 @@ const publishGeneratedCity = (
   activeRenderer.fitCity();
 };
 
-void createCityRenderer(shell.viewport)
+void createCityRenderer(shell.viewport, { profile: profileEnabled })
   .then((createdRenderer) => {
     renderer = createdRenderer;
     renderer.setEntityPickHandler((entity) => {
@@ -422,21 +426,43 @@ void createCityRenderer(shell.viewport)
     shell.status.textContent = simulation ? '3D scene ready' : 'Generating city map';
 
     const tick = (timestamp: number): void => {
-      const elapsed = Math.max(0, Math.min(0.1, (timestamp - lastTimestamp) / 1000));
+      const rawFrameDeltaMs = Math.max(0, timestamp - lastTimestamp);
+      const elapsed = Math.min(0.1, rawFrameDeltaMs / 1000);
       lastTimestamp = timestamp;
+      let updateMs = 0;
+      let simulationMs = 0;
+      let readFrameMs = 0;
+      let renderMs = 0;
+      const updateStartedAt = profileEnabled ? performance.now() : 0;
       advanceMapSetup();
       advanceSimulationBuild();
       advancePresentationBuild();
+      if (profileEnabled) {
+        updateMs = performance.now() - updateStartedAt;
+      }
+      const simulationStartedAt = profileEnabled ? performance.now() : 0;
       if (simulation && running) {
         simulation.advance(elapsed, speed);
       }
+      if (profileEnabled) {
+        simulationMs = performance.now() - simulationStartedAt;
+      }
+      const readFrameStartedAt = profileEnabled ? performance.now() : 0;
       const currentFrame = simulation?.readFrame({ includeEntityRecords: false });
+      if (profileEnabled) {
+        readFrameMs = performance.now() - readFrameStartedAt;
+      }
+      const renderStartedAt = profileEnabled ? performance.now() : 0;
       if (currentFrame) {
         renderer?.render(currentFrame, selectedEntity);
-        if (inspectorSelectionDirty) {
-          inspectorSelectionDirty = false;
-          renderInspector(currentFrame);
-        }
+      }
+      if (profileEnabled) {
+        renderMs = performance.now() - renderStartedAt;
+      }
+      const uiStartedAt = profileEnabled ? performance.now() : 0;
+      if (currentFrame && inspectorSelectionDirty) {
+        inspectorSelectionDirty = false;
+        renderInspector(currentFrame);
       }
       uiElapsed += elapsed;
       if (currentFrame && uiElapsed >= UI_INTERVAL_SECONDS) {
@@ -445,6 +471,21 @@ void createCityRenderer(shell.viewport)
         renderInspector(currentFrame);
         renderStops(currentFrame);
         uiElapsed = 0;
+      }
+      if (frameProfileSampler) {
+        const uiMs = performance.now() - uiStartedAt;
+        frameProfileSampler.record({
+          rafDeltaMs: rawFrameDeltaMs,
+          updateMs,
+          simulationMs,
+          readFrameMs,
+          renderMs,
+          uiMs,
+        });
+        if (timestamp - lastProfileSnapshotTimestamp >= 1000) {
+          renderer?.updateProfile(frameProfileSampler.snapshot(document.visibilityState, running));
+          lastProfileSnapshotTimestamp = timestamp;
+        }
       }
       animationFrame = requestAnimationFrame(tick);
     };
