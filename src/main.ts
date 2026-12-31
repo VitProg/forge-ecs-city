@@ -12,7 +12,7 @@ import type {
   CityRenderFrame,
   CitySimulation,
   RenderEntityKind,
-  RenderEntityRecord,
+  SelectedDebugRecord,
 } from './shared/contracts';
 import { createAppShell } from './ui/createAppShell';
 
@@ -164,14 +164,14 @@ const renderWorldInfo = (frame: CityRenderFrame): void => {
   lastWorldInfoHtml = updateHtml(shell.worldInfo, html, lastWorldInfoHtml);
 };
 
-const entityLabel = (entity: RenderEntityRecord): string => {
+const entityLabel = (entity: SelectedDebugRecord): string => {
   const subject =
     entity.kind === 'bus'
       ? `Bus ${entity.id}`
       : entity.kind === 'car'
         ? `Car ${entity.id}`
         : `Resident ${entity.id}`;
-  const detail = entity.stage ? statusLabel(entity.stage) : (entity.state ?? '');
+  const detail = entity.status ? statusLabel(entity.status) : '';
   return `${subject}${detail ? ` · ${detail}` : ''}`;
 };
 
@@ -208,11 +208,11 @@ const renderInspector = (frame: CityRenderFrame): void => {
       return;
     }
     const headingForBus = (id: number): string => {
-      const bus = frame.entities.find((entity) => entity.kind === 'bus' && entity.id === id);
+      const bus = stop.busHeadings.find((candidate) => candidate.id === id);
       if (!bus) {
         return '—';
       }
-      const degrees = Math.round((bus.current.rotationY * 180) / Math.PI);
+      const degrees = Math.round((bus.rotationY * 180) / Math.PI);
       return `${((degrees % 360) + 360) % 360}°`;
     };
     const busRows = (ids: readonly number[], status: string): string =>
@@ -239,31 +239,31 @@ const renderInspector = (frame: CityRenderFrame): void => {
     return;
   }
   const selected = selectedEntity
-    ? frame.entities.find(
-        (entity) => entity.kind === selectedEntity?.kind && entity.id === selectedEntity.id,
-      )
+    ? frame.selectedDebug?.kind === selectedEntity.kind &&
+      frame.selectedDebug.id === selectedEntity.id
+      ? frame.selectedDebug
+      : undefined
     : undefined;
   if (!selected) {
     selectedEntity = undefined;
     setInspector('', true);
     return;
   }
-  const debug = frame.selectedDebug;
-  const target = selected.destinationId ?? selected.targetId ?? selected.stopId ?? '—';
-  const waitReason = (selected as RenderEntityRecord & { readonly waitReason?: string }).waitReason;
+  const target = selected.targetId ?? selected.destinationId ?? selected.stopId ?? '—';
+  const waitReason = selected.reason;
   setInspector(
     `
     <div class="inspector-name"><b>${entityLabel(selected)}</b><span>${selected.kind}</span></div>
     <dl>
-      <div><dt>State</dt><dd>${statusLabel(selected.stage ?? selected.state ?? '—')}</dd></div>
+      <div><dt>State</dt><dd>${statusLabel(selected.status || '—')}</dd></div>
       ${waitReason ? `<div><dt>Waiting for</dt><dd>${statusLabel(waitReason)}</dd></div>` : ''}
       <div><dt>Travel mode</dt><dd>${selected.travelMode ?? '—'}</dd></div>
-      <div><dt>Target</dt><dd>${debug?.targetId ?? target}</dd></div>
-      ${debug?.reason ? `<div><dt>Reason</dt><dd>${statusLabel(debug.reason)}</dd></div>` : ''}
+      <div><dt>Target</dt><dd>${target}</dd></div>
+      ${selected.reason ? `<div><dt>Reason</dt><dd>${statusLabel(selected.reason)}</dd></div>` : ''}
       <div><dt>Route point</dt><dd>${selected.routeIndex ?? '—'}</dd></div>
       <div><dt>Queue order</dt><dd>${selected.queueSequence ?? '—'}</dd></div>
       <div><dt>Occupancy</dt><dd>${selected.passengerCount ?? 0}${selected.capacity ? ` / ${selected.capacity}` : ''}</dd></div>
-      ${selected.visible !== false && debug?.remainingPoints.length ? `<div class="inspector-route"><dt>Remaining path</dt><dd>${debug.remainingPoints.map((point) => `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`).join(' → ')}</dd></div>` : ''}
+      ${selected.visible && selected.remainingPoints.length ? `<div class="inspector-route"><dt>Remaining path</dt><dd>${selected.remainingPoints.map((point) => `(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`).join(' → ')}</dd></div>` : ''}
     </dl>
   `,
     false,
@@ -285,15 +285,10 @@ const renderStops = (frame: CityRenderFrame): void => {
     lastStopsHtml = '';
   }
 
-  const waitingByStop = new Map<string, number>();
-  for (const entity of frame.entities) {
-    if (entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId !== undefined) {
-      waitingByStop.set(entity.stopId, (waitingByStop.get(entity.stopId) ?? 0) + 1);
-    }
-  }
   let html = '';
   for (const stop of frame.map.stops) {
-    const waitingCount = waitingByStop.get(stop.id) ?? 0;
+    const waitingCount =
+      frame.stops.find((candidate) => candidate.stopId === stop.id)?.waitingCount ?? 0;
     html += `${stop.name}<span>${waitingCount} waiting · Stop ${stop.routeIndex + 1}</span>`;
   }
   if (html !== lastStopsHtml) {
@@ -302,7 +297,8 @@ const renderStops = (frame: CityRenderFrame): void => {
       const button = buttons[index];
       const stop = frame.map.stops[index];
       if (button && stop) {
-        const waitingCount = waitingByStop.get(stop.id) ?? 0;
+        const waitingCount =
+          frame.stops.find((candidate) => candidate.stopId === stop.id)?.waitingCount ?? 0;
         const buttonHtml = `${stop.name}<span>${waitingCount} waiting · Stop ${stop.routeIndex + 1}</span>`;
         if (button.innerHTML !== buttonHtml) {
           button.innerHTML = buttonHtml;
@@ -375,7 +371,7 @@ const publishGeneratedCity = (
   cachedMap = undefined;
   cachedWorldMetrics = undefined;
   lastStopsHtml = '';
-  const frame = nextSimulation.readFrame();
+  const frame = nextSimulation.readFrame({ includeEntityRecords: false });
 
   activeRenderer.render(frame, undefined);
   renderStats(frame);
@@ -388,13 +384,14 @@ const publishGeneratedCity = (
 void createCityRenderer(shell.viewport)
   .then((createdRenderer) => {
     renderer = createdRenderer;
+    renderer.setPickableActorsProvider((alpha) => simulation?.readPickableActors(alpha) ?? []);
     renderer.setEntityPickHandler((entity) => {
       selectedEntity = entity ? { kind: entity.kind, id: entity.id } : undefined;
       simulation?.selectEntity(selectedEntity?.kind, selectedEntity?.id);
       if (!simulation) {
         return;
       }
-      const currentFrame = simulation.readFrame();
+      const currentFrame = simulation.readFrame({ includeEntityRecords: false });
       renderer?.render(currentFrame, selectedEntity);
       renderInspector(currentFrame);
     });
@@ -415,7 +412,7 @@ void createCityRenderer(shell.viewport)
       if (simulation && running) {
         simulation.advance(elapsed, speed);
       }
-      const currentFrame = simulation?.readFrame();
+      const currentFrame = simulation?.readFrame({ includeEntityRecords: false });
       if (currentFrame) {
         renderer?.render(currentFrame, selectedEntity);
       }
@@ -476,8 +473,9 @@ shell.inspectorCloseButton.addEventListener('click', () => {
   }
   selectedEntity = undefined;
   simulation.selectEntity(undefined);
-  renderInspector(simulation.readFrame());
-  renderer?.render(simulation.readFrame(), undefined);
+  const frame = simulation.readFrame({ includeEntityRecords: false });
+  renderInspector(frame);
+  renderer?.render(frame, undefined);
 });
 shell.fitButton.addEventListener('click', () => renderer?.fitCity());
 shell.streetButton.addEventListener('click', () => renderer?.streetView());
@@ -642,7 +640,7 @@ function advancePresentationBuild(): void {
     return;
   }
 
-  pending.simulation.readFrame();
+  pending.simulation.readFrame({ includeEntityRecords: false });
   const readiness = pending.stage.getReadiness();
   if (readiness.status === 'disposed') {
     pendingPresentationBuild = undefined;

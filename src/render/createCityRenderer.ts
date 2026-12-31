@@ -29,7 +29,7 @@ import type {
   CityMap,
   CityRenderFrame,
   RenderEntityKind,
-  RenderEntityRecord,
+  RenderPickableActor,
   RenderPose,
 } from '../shared/contracts';
 
@@ -53,6 +53,7 @@ export interface CityRenderer {
   render(frame: CityRenderFrame, selection?: SceneSelection): void;
   getSceneMeshStats(): SceneMeshStats;
   setEntityPickHandler(handler: (selection: SceneSelection | undefined) => void): void;
+  setPickableActorsProvider(provider: (alpha: number) => readonly RenderPickableActor[]): void;
   fitCity(): void;
   streetView(): void;
   destroy(): void;
@@ -130,6 +131,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let destroyed = false;
   let latestFrame: CityRenderFrame | undefined;
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
+  let pickableActorsProvider: (alpha: number) => readonly RenderPickableActor[] = () => [];
   let fpsWindowStartedAt = performance.now();
   let fpsWindowFrames = 0;
 
@@ -283,17 +285,14 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     if (rect.width <= 0 || rect.height <= 0) {
       return undefined;
     }
-    const pickables = frame.entities
-      .filter((entity) => entity.visible !== false)
-      .map((entity) => {
-        const pose = interpolate(entity, frame.alpha);
-        const height = entity.kind === 'resident' ? 0.56 : entity.kind === 'bus' ? 0.72 : 0.42;
-        return {
-          id: entity.id,
-          kind: entity.kind as PickableEntityKind,
-          position: { x: pose.x, y: height, z: pose.z },
-        };
-      });
+    const pickables = pickableActorsProvider(frame.alpha).map((entity) => {
+      const height = entity.kind === 'resident' ? 0.56 : entity.kind === 'bus' ? 0.72 : 0.42;
+      return {
+        id: entity.id,
+        kind: entity.kind as PickableEntityKind,
+        position: { x: entity.x, y: height, z: entity.z },
+      };
+    });
     for (const stop of frame.stops) {
       const sideX = stop.platformPosition.x - stop.position.x;
       const sideZ = stop.platformPosition.z - stop.position.z;
@@ -562,6 +561,9 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     setEntityPickHandler(handler) {
       entityPickHandler = handler;
     },
+    setPickableActorsProvider(provider) {
+      pickableActorsProvider = provider;
+    },
     fitCity,
     streetView,
     destroy() {
@@ -642,12 +644,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 
 /** Interpolates an entity pose between simulation ticks. */
 function interpolate(
-  entity:
-    | Pick<RenderEntityRecord, 'previous' | 'current'>
-    | {
-        readonly previous: RenderPose;
-        readonly current: RenderPose;
-      },
+  entity: { readonly previous: RenderPose; readonly current: RenderPose },
   alpha: number,
 ): RenderPose {
   return {

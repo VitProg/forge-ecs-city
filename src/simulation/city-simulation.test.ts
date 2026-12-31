@@ -11,6 +11,62 @@ import { createCityCrosswalkVisualLayout } from '../features/city-map/crosswalk-
 import { createCityGroundVisualLayout } from '../features/city-map/ground-visual-layout';
 
 describe('city simulation', () => {
+  it('omits per-frame actor records on demand and exposes matching tap-time ECS poses', () => {
+    const simulation = createCitySimulation({
+      seed: 314,
+      citySize: 4,
+      stopCount: 4,
+      residentCount: 3,
+      busCount: 1,
+      carCount: 2,
+    });
+    const sparseFrame = simulation.readFrame({ includeEntityRecords: false });
+    expect(sparseFrame.entities).toHaveLength(0);
+
+    const fullFrame = simulation.readFrame();
+    const visibleActors = fullFrame.entities.filter((entity) => entity.visible !== false);
+    const pickableActors = simulation.readPickableActors(fullFrame.alpha);
+    expect(pickableActors).toHaveLength(visibleActors.length);
+    for (let index = 0; index < visibleActors.length; index += 1) {
+      const record = visibleActors[index];
+      const pickable = pickableActors[index];
+      expect(record).toBeDefined();
+      expect(pickable).toBeDefined();
+      if (!record || !pickable) {
+        continue;
+      }
+      expect(pickable.id).toBe(record.id);
+      expect(pickable.kind).toBe(record.kind);
+      expect(pickable.x).toBeCloseTo(
+        record.previous.x + (record.current.x - record.previous.x) * fullFrame.alpha,
+      );
+      expect(pickable.z).toBeCloseTo(
+        record.previous.z + (record.current.z - record.previous.z) * fullFrame.alpha,
+      );
+    }
+    for (const stop of fullFrame.stops) {
+      const expectedWaiting = fullFrame.entities.filter(
+        (entity) =>
+          entity.kind === 'resident' && entity.stage === 'waiting' && entity.stopId === stop.stopId,
+      ).length;
+      expect(stop.waitingCount).toBe(expectedWaiting);
+    }
+    const firstStop = fullFrame.stops[0];
+    if (firstStop) {
+      simulation.selectEntity('stop', firstStop.id);
+      const selectedStopFrame = simulation.readFrame({ includeEntityRecords: false });
+      expect(selectedStopFrame.selectedStop?.id).toBe(firstStop.id);
+      for (const heading of selectedStopFrame.selectedStop?.busHeadings ?? []) {
+        const bus = fullFrame.entities.find(
+          (entity) => entity.kind === 'bus' && entity.id === heading.id,
+        );
+        expect(heading.rotationY).toBeCloseTo(bus?.current.rotationY ?? Number.NaN);
+      }
+    }
+    expect(() => simulation.readPickableActors(1.1)).toThrow(/alpha/);
+    simulation.dispose();
+  });
+
   it('cancels a staged replacement without disposing the active runtime', () => {
     const active = createCitySimulation({
       seed: 11,

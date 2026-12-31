@@ -70,6 +70,7 @@ import type {
   CityStats,
   Point2,
   RenderEntityRecord,
+  RenderPickableActor,
   RenderPose,
   RenderStopRecord,
   SelectedDebugRecord,
@@ -86,6 +87,8 @@ import {
   chooseNextRoadEdge,
   type CardinalDirection,
 } from './traffic-policy';
+
+const EMPTY_RENDER_ENTITIES: readonly RenderEntityRecord[] = [];
 
 const CAR_HALF_LENGTH = 0.8;
 const CAR_TURN_ENTRY_DISTANCE = 1.8;
@@ -150,6 +153,45 @@ function drainCitySimulationGenerator(
   return drainRuntimeGenerator(generator);
 }
 
+/** Projects pickable actor poses from live ECS components for one pointer tap. */
+function readPickableActors(world: SimulationWorld, alpha: number): readonly RenderPickableActor[] {
+  const actors: RenderPickableActor[] = [];
+  world
+    .query(all(Position, PreviousPosition, ResidentData))
+    .forEachEntityComponents((entity, position, previous, resident) => {
+      if (resident.stage === 'inside-building') {
+        return;
+      }
+      actors.push({
+        id: entity.id,
+        kind: 'resident',
+        x: previous.x + (position.x - previous.x) * alpha,
+        z: previous.y + (position.y - previous.y) * alpha,
+      });
+    });
+  world
+    .query(all(Position, PreviousPosition, Rotation, PreviousRotation, BusData))
+    .forEachEntityComponents((entity, position, previous) => {
+      actors.push({
+        id: entity.id,
+        kind: 'bus',
+        x: previous.x + (position.x - previous.x) * alpha,
+        z: previous.y + (position.y - previous.y) * alpha,
+      });
+    });
+  world
+    .query(all(Position, PreviousPosition, Rotation, PreviousRotation, CarData))
+    .forEachEntityComponents((entity, position, previous) => {
+      actors.push({
+        id: entity.id,
+        kind: 'car',
+        x: previous.x + (position.x - previous.x) * alpha,
+        z: previous.y + (position.y - previous.y) * alpha,
+      });
+    });
+  return actors;
+}
+
 /** Creates a seeded headless city simulation by draining the shared staged builder. */
 export function createCitySimulation(
   config: CitySimulationConfig = {},
@@ -175,6 +217,7 @@ export function* createCitySimulationGenerator(
   let context!: SimulationContext;
   let cachedFrame: CityRenderFrame | undefined;
   let cachedSelection = '';
+  let cachedEntityRecordsIncluded = true;
   const generationProgress = createBuildProgressState();
   const ecsWorldListeners = new Set<(activeWorld: World | undefined) => void>();
   const notifyEcsWorldChanged = (activeWorld: World | undefined): void => {
@@ -963,8 +1006,9 @@ export function* createCitySimulationGenerator(
       ensureActive();
       replaceRuntime(normalizeConfig({ ...runtime, ...partialConfig }), mapOverride);
     },
-    readFrame() {
+    readFrame(options = {}) {
       ensureActive();
+      const includeEntityRecords = options.includeEntityRecords !== false;
       const alpha = Math.max(0, Math.min(1, accumulator / runtime.fixedStepSeconds));
       world.render(alpha);
       const selection = context.selectedEntity
@@ -974,13 +1018,22 @@ export function* createCitySimulationGenerator(
         cachedFrame &&
         cachedFrame.map === map &&
         cachedFrame.stats.tick === context.tick &&
-        cachedSelection === selection
+        cachedSelection === selection &&
+        cachedEntityRecordsIncluded === includeEntityRecords
       ) {
         return { ...cachedFrame, alpha };
       }
-      cachedFrame = readFrame(world, context, map, alpha);
+      cachedFrame = readFrame(world, context, map, alpha, includeEntityRecords);
       cachedSelection = selection;
+      cachedEntityRecordsIncluded = includeEntityRecords;
       return cachedFrame;
+    },
+    readPickableActors(alpha) {
+      ensureActive();
+      if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
+        throw new RangeError('alpha must be a finite value between 0 and 1.');
+      }
+      return readPickableActors(world, alpha);
     },
     selectEntity(kind, id) {
       ensureActive();
@@ -1964,12 +2017,14 @@ function readFrame(
   context: SimulationContext,
   map: CityMap,
   alpha: number,
+  includeEntityRecords: boolean,
 ): CityRenderFrame {
-  const entities: RenderEntityRecord[] = [];
+  const entities: RenderEntityRecord[] | undefined = includeEntityRecords ? [] : undefined;
   let arrivedResidents = 0;
   let unreachableResidents = 0;
   let waitingResidents = 0;
   let onboardResidents = 0;
+  const waitingByStop = new Map<string, number>();
 
   world
     .query(all(Position, PreviousPosition, ResidentData))
@@ -1980,10 +2035,14 @@ function readFrame(
         unreachableResidents++;
       } else if (resident.stage === 'waiting') {
         waitingResidents++;
+        const stopId = map.stops[resident.originStopIndex]?.id;
+        if (stopId) {
+          waitingByStop.set(stopId, (waitingByStop.get(stopId) ?? 0) + 1);
+        }
       } else if (resident.stage === 'riding') {
         onboardResidents++;
       }
-      entities.push({
+      entities?.push({
         id: entity.id,
         kind: 'resident',
         crowdRadius: pedestrianRadius(context.runtime.seed, entity.id),
@@ -2009,7 +2068,7 @@ function readFrame(
   world
     .query(all(Position, PreviousPosition, Rotation, PreviousRotation, BusData))
     .forEachEntityComponents((entity, position, previous, rotation, previousRotation, bus) => {
-      entities.push({
+      entities?.push({
         id: entity.id,
         kind: 'bus',
         previous: toPose(previous.x, previous.y, -previousRotation.angle),
@@ -2032,7 +2091,7 @@ function readFrame(
   world
     .query(all(Position, PreviousPosition, Rotation, PreviousRotation, CarData))
     .forEachEntityComponents((entity, position, previous, rotation, previousRotation, car) => {
-      entities.push({
+      entities?.push({
         id: entity.id,
         kind: 'car',
         previous: toPose(previous.x, previous.y, -previousRotation.angle),
@@ -2085,18 +2144,19 @@ function readFrame(
         name: stop.name,
         position: toPose(stop.position.x, stop.position.y, 0),
         platformPosition: toPose(stop.platformPosition.x, stop.platformPosition.y, 0),
+        waitingCount: waitingByStop.get(stop.id) ?? 0,
         selected:
           context.selectedEntity?.kind === 'stop' && context.selectedEntity.id === entity.id,
       },
     ];
   });
-  const selectedDebug = createSelectedDebug(context, map);
+  const selectedDebug = createSelectedDebug(world, context, map);
   const selectedStop = createSelectedStop(world, context, map);
 
   return {
     map,
     alpha: Math.max(0, Math.min(1, alpha)),
-    entities,
+    entities: entities ?? EMPTY_RENDER_ENTITIES,
     stops,
     selectedStop,
     crossings,
@@ -2106,6 +2166,7 @@ function readFrame(
 }
 
 function createSelectedDebug(
+  world: SimulationWorld,
   context: SimulationContext,
   map: CityMap,
 ): SelectedDebugRecord | undefined {
@@ -2136,6 +2197,13 @@ function createSelectedDebug(
   let targetId: string | undefined;
   let reason: VehicleWaitReason | undefined;
   let status: string;
+  let destinationId: string | undefined;
+  let stopId: string | undefined;
+  let travelMode: SelectedDebugRecord['travelMode'];
+  let routeIndex: number | undefined;
+  let queueSequence: number | undefined;
+  let passengerCount: number | undefined;
+  let capacity: number | undefined;
   let previousPose: RenderPose;
   let currentPose: RenderPose;
   let visible = true;
@@ -2148,6 +2216,10 @@ function createSelectedDebug(
     previousPose = toPose(previousPosition.x, previousPosition.y, resident.previousRotationY);
     currentPose = toPose(position.x, position.y, resident.rotationY);
     targetId = resident.crosswalkId || resident.targetNodeId;
+    destinationId = map.stops[resident.destinationStopIndex]?.id;
+    stopId = map.stops[resident.originStopIndex]?.id;
+    travelMode = resident.travelMode;
+    queueSequence = resident.queueSequence >= 0 ? resident.queueSequence : undefined;
 
     if (resident.stage !== 'riding' && resident.targetNodeId) {
       const path = getResidentWalkPath(context, resident);
@@ -2169,6 +2241,10 @@ function createSelectedDebug(
     previousPose = toPose(previousPosition.x, previousPosition.y, -previousRotation.angle);
     currentPose = toPose(position.x, position.y, -rotation.angle);
     status = bus.yielding ? 'yielding' : bus.atStop ? 'at-stop' : 'driving';
+    routeIndex = bus.routeIndex;
+    passengerCount = world.sources(OnBus, entity).length;
+    capacity = context.runtime.busCapacity;
+    stopId = map.stops[bus.routeIndex]?.id;
     const route = getCachedBusRoutePoints(context, map, bus.routeIndex);
     remainingPoints = getRemainingPolylinePoints(
       route,
@@ -2207,6 +2283,13 @@ function createSelectedDebug(
     current: currentPose,
     visible,
     status,
+    destinationId,
+    stopId,
+    travelMode,
+    routeIndex,
+    queueSequence,
+    passengerCount,
+    capacity,
     targetId,
     reason,
     remainingPoints: remainingPoints.slice(0, 32),
@@ -2236,12 +2319,15 @@ function createSelectedStop(
   const waitingCount = world.sources(WaitingAt, entity).length;
   const busesAtStop: number[] = [];
   const approachingBusIds: number[] = [];
+  const busHeadings: Array<{ readonly id: number; readonly rotationY: number }> = [];
   for (const busEntity of context.busEntities) {
     const bus = busEntity.read(BusData);
     if (bus.atStop && bus.routeIndex === stop.routeIndex) {
       busesAtStop.push(busEntity.id);
+      busHeadings.push({ id: busEntity.id, rotationY: -busEntity.read(Rotation).angle });
     } else if (!bus.atStop && bus.nextRouteIndex === stop.routeIndex) {
       approachingBusIds.push(busEntity.id);
+      busHeadings.push({ id: busEntity.id, rotationY: -busEntity.read(Rotation).angle });
     }
   }
   return {
@@ -2251,6 +2337,7 @@ function createSelectedStop(
     waitingCount,
     busesAtStop,
     approachingBusIds,
+    busHeadings,
     position: toPose(stop.position.x, stop.position.y, 0),
     platformPosition: toPose(stop.platformPosition.x, stop.platformPosition.y, 0),
   };

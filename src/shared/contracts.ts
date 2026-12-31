@@ -153,6 +153,14 @@ export interface RenderEntityRecord {
   readonly selected?: boolean;
 }
 
+/** Read-only actor pose requested only when the renderer handles a pointer tap. */
+export interface RenderPickableActor {
+  readonly id: number;
+  readonly kind: Exclude<RenderEntityKind, 'stop'>;
+  readonly x: number;
+  readonly z: number;
+}
+
 /** Read-only presentation snapshot for a transit stop. */
 export interface RenderStopRecord {
   readonly id: number;
@@ -160,6 +168,7 @@ export interface RenderStopRecord {
   readonly name: string;
   readonly position: RenderPose;
   readonly platformPosition: RenderPose;
+  readonly waitingCount: number;
   readonly selected: boolean;
 }
 
@@ -196,6 +205,13 @@ export interface SelectedDebugRecord {
   readonly current: RenderPose;
   readonly visible: boolean;
   readonly status: string;
+  readonly destinationId?: string;
+  readonly stopId?: string;
+  readonly travelMode?: 'walk' | 'bus';
+  readonly routeIndex?: number;
+  readonly queueSequence?: number;
+  readonly passengerCount?: number;
+  readonly capacity?: number;
   readonly targetId?: string;
   readonly reason?: VehicleWaitReason;
   readonly remainingPoints: readonly Point2[];
@@ -209,6 +225,7 @@ export interface SelectedStopRecord {
   readonly waitingCount: number;
   readonly busesAtStop: readonly number[];
   readonly approachingBusIds: readonly number[];
+  readonly busHeadings: readonly { readonly id: number; readonly rotationY: number }[];
   readonly position: RenderPose;
   readonly platformPosition: RenderPose;
 }
@@ -225,6 +242,12 @@ export interface CityRenderFrame {
   readonly stats: CityStats;
 }
 
+/** Optional controls for renderer/UI frame materialization. */
+export interface CityRenderFrameReadOptions {
+  /** Defaults to true for compatibility. Runtime UI can opt out of actor record copies. */
+  readonly includeEntityRecords?: boolean;
+}
+
 /** Public headless simulation API. */
 export interface CitySimulation {
   readonly map: CityMap;
@@ -232,7 +255,8 @@ export interface CitySimulation {
   advance(realDeltaSeconds: number, timeScale?: number): number;
   step(): void;
   reset(partialConfig?: Partial<CitySimulationConfig>, mapOverride?: CityMap): void;
-  readFrame(): CityRenderFrame;
+  readFrame(options?: CityRenderFrameReadOptions): CityRenderFrame;
+  readPickableActors(alpha: number): readonly RenderPickableActor[];
   selectEntity(kind: RenderEntityKind | undefined, id?: number): void;
   dispose(): void;
 }
