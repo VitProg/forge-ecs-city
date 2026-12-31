@@ -14,6 +14,7 @@ import {
   createBusPrefab,
   createCarPrefab,
   createHousePrefab,
+  createOfficePrefab,
   createResidentPrefab,
   createTreePrefab,
 } from '../../render/prefabs';
@@ -40,7 +41,7 @@ export interface CityPresentationFeatureOptions {
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
-  /** Maximum number of missing static house/tree roots created per render pass. */
+  /** Maximum number of missing static house/office/tree roots created per render pass. */
   readonly staticCreationBudget?: number;
 }
 
@@ -169,6 +170,19 @@ function createStaticModel(
     return { kind: 'tree', prefab: createTreePrefab(options.resources, visual.scale) };
   }
 
+  if (visual.kind === 'office') {
+    return {
+      kind: 'office',
+      prefab: createOfficePrefab(options.resources, {
+        role: visual.role,
+        width: visual.width,
+        depth: visual.depth,
+        height: visual.height,
+        wallColor: visual.wallColor,
+      }),
+    };
+  }
+
   const door =
     visual.doorX !== undefined && visual.doorZ !== undefined
       ? {
@@ -193,14 +207,15 @@ function createStaticModel(
 function syncStaticPose(entity: Entity): void {
   const model = entity.tryGet(CityPresentationView)?.model;
 
-  if (!model || (model.kind !== 'house' && model.kind !== 'tree')) {
+  if (!model || (model.kind !== 'house' && model.kind !== 'office' && model.kind !== 'tree')) {
     return;
   }
 
   const position = entity.read(Position);
   const visual = entity.read(CityStaticVisual);
   model.prefab.root.position.set(position.x, 0, position.y);
-  model.prefab.root.rotation.y = visual.kind === 'house' ? visual.rotationY : 0;
+  model.prefab.root.rotation.y =
+    visual.kind === 'house' || visual.kind === 'office' ? visual.rotationY : 0;
   model.prefab.root.visible = true;
 }
 

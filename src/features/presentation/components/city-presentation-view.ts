@@ -2,13 +2,14 @@ import { component } from '@forge-ecs/core';
 import type {
   CityPrefab,
   HousePrefabParts,
+  OfficePrefabParts,
   ResidentPrefabParts,
   TreePrefabParts,
   VehiclePrefabParts,
 } from '../../../render/prefabs';
 
 /** Dynamic and static City visual kinds stored in direct ECS-owned views. */
-export type CityPresentationKind = 'resident' | 'car' | 'bus' | 'house' | 'tree';
+export type CityPresentationKind = 'resident' | 'car' | 'bus' | 'house' | 'office' | 'tree';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
 
 /** Typed model instance owned by one City actor entity. */
@@ -16,6 +17,7 @@ export type CityPresentationModel =
   | { readonly kind: 'resident'; readonly prefab: CityPrefab<ResidentPrefabParts> }
   | { readonly kind: 'car' | 'bus'; readonly prefab: CityPrefab<VehiclePrefabParts> }
   | { readonly kind: 'house'; readonly prefab: CityPrefab<HousePrefabParts> }
+  | { readonly kind: 'office'; readonly prefab: CityPrefab<OfficePrefabParts> }
   | { readonly kind: 'tree'; readonly prefab: CityPrefab<TreePrefabParts> };
 
 /** Runtime reference to an actor's model; never shallow-copied with an entity. */

@@ -9,7 +9,7 @@ export interface CityStaticVisualDescriptor {
 
 const facadeColors = [0xe9dfc8, 0xe27d61, 0x6da6b6, 0xe6b95e] as const;
 
-/** Creates the logical house and tree layout previously drawn by the renderer. */
+/** Creates the logical building and tree layout previously drawn by the renderer. */
 export function createCityStaticVisualLayout(map: CityMap): CityStaticVisualDescriptor[] {
   const mergedSourceIds = new Set(map.blocks.flatMap((block) => block.mergedFrom ?? []));
   const descriptors: CityStaticVisualDescriptor[] = [];
@@ -91,6 +91,53 @@ export function createCityStaticVisualLayout(map: CityMap): CityStaticVisualDesc
           },
         });
       }
+    } else if (block.kind === 'work') {
+      const facadeColor = facadeColors[index % facadeColors.length] ?? facadeColors[0];
+      const towerPosition = localToWorld(
+        block.center,
+        index % 2 === 0 ? -0.45 : 0.4,
+        index % 3 === 0 ? 0.35 : -0.25,
+        block.rotationY,
+      );
+      descriptors.push({
+        position: towerPosition,
+        visual: {
+          kind: 'office',
+          role: 'volume',
+          blockId: block.id,
+          width: 1.95 + (index % 2) * 0.28,
+          depth: 2.05,
+          height: 5.2 + ((index * 7) % 5) * 1.35,
+          wallColor: facadeColor,
+          rotationY: block.rotationY,
+        },
+      });
+      descriptors.push({
+        position: localToWorld(block.center, 1.12, 1.12, block.rotationY),
+        visual: {
+          kind: 'office',
+          role: 'volume',
+          blockId: block.id,
+          width: 1.25,
+          depth: 1.25,
+          height: 2.1 + (index % 3) * 0.35,
+          wallColor: 0x6da6b6,
+          rotationY: block.rotationY,
+        },
+      });
+      descriptors.push({
+        position: localToWorld(block.center, 0, block.footprint.depth / 2 - 0.28, block.rotationY),
+        visual: {
+          kind: 'office',
+          role: 'entry',
+          blockId: block.id,
+          width: 0.46,
+          depth: 0.11,
+          height: 1.04,
+          wallColor: 0x17211f,
+          rotationY: block.rotationY,
+        },
+      });
     } else if (block.kind === 'park') {
       const layout = createParkLayout(block.footprint.width, block.footprint.depth);
       for (const tree of layout.trees) {

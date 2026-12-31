@@ -15,12 +15,22 @@ export type CityStaticVisualData =
       readonly doorRotationY?: number;
     }
   | {
+      readonly kind: 'office';
+      readonly role: 'volume' | 'entry';
+      readonly blockId: string;
+      readonly width: number;
+      readonly depth: number;
+      readonly height: number;
+      readonly wallColor: number;
+      readonly rotationY: number;
+    }
+  | {
       readonly kind: 'tree';
       readonly blockId: string;
       readonly scale: number;
     };
 
-/** Static house/tree identity and prefab parameters associated with a map block. */
+/** Static house/office/tree identity and prefab parameters associated with a map block. */
 export const CityStaticVisual = component<CityStaticVisualData>(
   () => ({
     kind: 'tree',

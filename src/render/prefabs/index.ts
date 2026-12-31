@@ -4,6 +4,8 @@ export { createCarPrefab, createBusPrefab } from './vehicles';
 export { createResidentPrefab } from './resident';
 export { createHousePrefab } from './house';
 export type { HouseDoorPrefabOptions, HousePrefabOptions, HousePrefabParts } from './house';
+export { createOfficePrefab } from './office';
+export type { OfficePrefabOptions, OfficePrefabParts } from './office';
 export { createTreePrefab } from './tree';
 export type { TreePrefabParts } from './tree';
 export type {

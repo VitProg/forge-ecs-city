@@ -655,6 +655,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           towerHeight,
           block.rotationY,
           facadeColor,
+          false,
         );
         const annex = localToWorld(block.center.x, block.center.y, 1.12, 1.12, block.rotationY);
         addBuildingVolume(
@@ -666,17 +667,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           2.1 + (index % 3) * 0.35,
           block.rotationY,
           PALETTE.blue,
-        );
-        addLocalBox(
-          `office-entry-${block.id}`,
-          PALETTE.ink,
-          block.center.x,
-          block.center.y,
-          0,
-          0.52,
-          block.footprint.depth / 2 - 0.28,
-          { x: 0.46, y: 1.04, z: 0.11 },
-          block.rotationY,
+          false,
         );
       } else {
         const houseALocal = { x: -0.78, z: -0.65 };
@@ -970,6 +961,16 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       windowTransforms.length = 0;
     }
     for (const [key, mesh] of meshes) {
+      if (
+        key.startsWith('office-tower-') ||
+        key.startsWith('office-annex-') ||
+        key.startsWith('office-entry-')
+      ) {
+        mesh.parent?.removeChild(mesh);
+        mesh.destroy({ children: false, geometry: false, material: false });
+        meshes.delete(key);
+        continue;
+      }
       mesh.visible = activeKeys.has(key);
     }
     activeMapMeshKeys = undefined;
