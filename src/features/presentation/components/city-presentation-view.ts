@@ -1,4 +1,5 @@
 import { component } from '@forge-ecs/core';
+import type { Mesh3D } from '@pixi/3d';
 import type {
   CityPrefab,
   CrosswalkPrefabParts,
@@ -50,9 +51,10 @@ export type CityPresentationModel =
   | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
   | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };
 
-/** Runtime reference to an actor's model; never shallow-copied with an entity. */
+/** Runtime model and owner-local selection overlay for one City view entity. */
 export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
+  selectionOutline?: readonly [Mesh3D, Mesh3D, Mesh3D, Mesh3D];
   appliedBodyColor: number | undefined;
   bridgeOwned: boolean;
   bridgeReady: boolean;
@@ -60,11 +62,18 @@ export interface CityPresentationViewData {
 
 /** Releases an entity-owned model without touching renderer-shared geometry or materials. */
 export const CityPresentationView = component<CityPresentationViewData>(
-  () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false, bridgeReady: false }),
+  () => ({
+    model: undefined,
+    selectionOutline: undefined,
+    appliedBodyColor: undefined,
+    bridgeOwned: false,
+    bridgeReady: false,
+  }),
   {
     name: 'CityPresentationView',
     clone: () => ({
       model: undefined,
+      selectionOutline: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
       bridgeReady: false,
@@ -74,6 +83,7 @@ export const CityPresentationView = component<CityPresentationViewData>(
         view.model?.prefab.dispose();
       }
       view.model = undefined;
+      view.selectionOutline = undefined;
       view.bridgeOwned = false;
       view.bridgeReady = false;
     },

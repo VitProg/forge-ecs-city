@@ -1,9 +1,12 @@
 import { Container3D } from '@pixi/3d';
 import { all, type Entity, type World } from '@forge-ecs/core';
-import { Pixi3DSelectionRequest } from '@forge-ecs/pixi-3d';
+import { Pixi3DSelectionClearRequest, Pixi3DSelectionRequest } from '@forge-ecs/pixi-3d';
 import { describe, expect, it } from 'vitest';
 
-import { createCityPresentationFeature } from './city-presentation-feature';
+import {
+  createCityPresentationFeature,
+  type CityPresentationSelection,
+} from './city-presentation-feature';
 import { CityPresentationView } from './components/city-presentation-view';
 import { createCityModelResources } from '../../render/prefabs';
 import { createFixedCityMap } from '../../simulation/city-map';
@@ -13,11 +16,68 @@ import {
 } from '../../simulation/city-simulation';
 
 describe('City presentation readiness', () => {
+  it('shows and clears an ECS-owned outline for a selected static owner', () => {
+    const map = createFixedCityMap(4, 4, 31);
+    const resources = createCityModelResources();
+    const root = new Container3D();
+    let world: World | undefined;
+    let selection: CityPresentationSelection | undefined;
+    const presentation = createCityPresentationFeature({
+      generationId: 31,
+      map,
+      parent: root,
+      resources,
+      getSeed: () => 31,
+      getSelection: () => selection,
+      onSelection: (next) => {
+        selection = next;
+      },
+      consumeSelectionGesturePermission: () => true,
+    });
+    const simulation = createCitySimulation(
+      { seed: 31, citySize: 4, stopCount: 4, residentCount: 1, busCount: 0, carCount: 0 },
+      map,
+      presentation.feature,
+    );
+    simulation.onEcsWorldChanged((activeWorld) => {
+      world = activeWorld;
+    });
+    let passes = 0;
+    while (presentation.getStaticReadiness().status !== 'ready' && passes < 100) {
+      simulation.readFrame();
+      passes += 1;
+    }
+
+    let target: Entity | undefined;
+    world?.query(all(CityPresentationView)).forEachEntityComponents((entity, view) => {
+      if (view.model?.kind === 'road-surface') {
+        target = entity;
+      }
+    });
+    expect(target).toBeDefined();
+    world?.sendEvent(Pixi3DSelectionRequest, { target: target!.gid });
+    simulation.readFrame();
+
+    const outline = target!.read(CityPresentationView).selectionOutline;
+    expect(outline).toHaveLength(4);
+    expect(outline?.every((mesh) => mesh.visible)).toBe(true);
+    expect(outline?.[0]?.scale.x).toBeGreaterThan(1);
+
+    world?.sendEvent(Pixi3DSelectionClearRequest, {});
+    simulation.readFrame();
+    expect(outline?.every((mesh) => !mesh.visible)).toBe(true);
+
+    simulation.dispose();
+    presentation.dispose();
+    resources.dispose();
+    root.destroy({ children: true });
+  });
+
   it('applies a direct ECS selection during one frame read without re-entering render', () => {
     const map = createFixedCityMap(4, 4, 19);
     const resources = createCityModelResources();
     const root = new Container3D();
-    let simulation: ReturnType<typeof createCitySimulation> | undefined;
+    const simulationRef: { current?: ReturnType<typeof createCitySimulation> } = {};
     let world: World | undefined;
     const presentation = createCityPresentationFeature({
       generationId: 19,
@@ -28,16 +88,17 @@ describe('City presentation readiness', () => {
       getSelection: () => undefined,
       onSelection: (selection) => {
         if (selection?.kind === 'resident') {
-          simulation?.selectEntity(selection.kind, selection.id);
+          simulationRef.current?.selectEntity(selection.kind, selection.id);
         }
       },
       consumeSelectionGesturePermission: () => true,
     });
-    simulation = createCitySimulation(
+    const simulation = createCitySimulation(
       { seed: 19, citySize: 4, stopCount: 4, residentCount: 1, busCount: 0, carCount: 0 },
       map,
       presentation.feature,
     );
+    simulationRef.current = simulation;
     simulation.onEcsWorldChanged((activeWorld) => {
       world = activeWorld;
     });
