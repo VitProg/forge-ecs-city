@@ -7,7 +7,6 @@ import {
   SphereGeometry,
   View3D,
 } from '@pixi/3d';
-import { OutlinePass } from '@pixi/3d/extras';
 import type { Pointer3DEvent } from '@pixi/3d';
 import { Application } from 'pixi.js';
 import type { FeatureDef } from '@forge-ecs/core';
@@ -21,6 +20,7 @@ import type {
   CityStaticPresentationReadiness,
 } from '../features/presentation/city-presentation-feature';
 import { vehicleLocalToWorld, vehicleScale } from './vehicle-layout';
+import { CityStaticSelectionSilhouettePass } from './static-selection-silhouette';
 import type { CityMap, CityRenderFrame, RenderEntityKind, RenderPose } from '../shared/contracts';
 import type { CityPresentationKind } from '../features/presentation/components/city-presentation-view';
 import type { FrameProfileSnapshot } from './frame-profile';
@@ -90,9 +90,10 @@ export async function createCityRenderer(
   fpsBadge.textContent = 'Render FPS —';
   host.appendChild(fpsBadge);
 
+  const selectionSilhouettePass = new CityStaticSelectionSilhouettePass(app.renderer.resolution);
   const view = new View3D({
     autoResize: true,
-    passes: [new OutlinePass({ width: 0.045, color: SELECTION_COLOR })],
+    passes: [selectionSilhouettePass],
     shadowQuality: window.matchMedia('(max-width: 720px)').matches ? 'low' : 'medium',
     shadowFilter: 'pcf',
     environment: {
@@ -517,6 +518,15 @@ export async function createCityRenderer(
     },
     render(frame, selection) {
       presentationSelection = selection;
+      const staticSelection =
+        selection !== undefined &&
+        selection.kind !== 'resident' &&
+        selection.kind !== 'car' &&
+        selection.kind !== 'bus' &&
+        selection.kind !== 'stop';
+      if (selectionSilhouettePass.enabled !== staticSelection) {
+        selectionSilhouettePass.enabled = staticSelection;
+      }
       const mapChanged = cityMap !== frame.map;
       cityMap = frame.map;
       if (currentView === 'overview' && mapChanged) {
@@ -610,6 +620,7 @@ export async function createCityRenderer(
       for (const stage of [...stages]) {
         stage.dispose();
       }
+      selectionSilhouettePass.destroy();
       presentationResources.dispose();
       BOX.destroy();
       TREE_CROWN.destroy();

@@ -1,5 +1,6 @@
 import { BatchedMesh3D, Container3D, Mesh3D } from '@pixi/3d';
 import type { BaseMaterial3D } from '@pixi/3d';
+import { CITY_SELECTION_MASK_BIT } from '../../render/static-selection-silhouette';
 
 const SELECTED_TINT_COLOR = 0x00dce8;
 const SELECTED_TINT_AMOUNT = 0.28;
@@ -47,13 +48,13 @@ export function applyStaticSelectionTint(
 ): StaticSelectionTintState {
   const meshBindings = meshes.map((mesh) => {
     const original = mesh.material;
-    const tinted = original.clone();
+    const tinted = original.clone({ extraBits: [CITY_SELECTION_MASK_BIT] });
     tinted.baseColor = blendColor(original.baseColor, SELECTED_TINT_COLOR, SELECTED_TINT_AMOUNT);
     mesh.material = tinted;
     return { mesh, original, tinted };
   });
   const batchBindings = batches.map(({ batch, material }) => {
-    const tinted = material.clone();
+    const tinted = material.clone({ extraBits: [CITY_SELECTION_MASK_BIT] });
     tinted.baseColor = blendColor(material.baseColor, SELECTED_TINT_COLOR, SELECTED_TINT_AMOUNT);
     for (let index = 0; index < batch.size; index += 1) {
       batch.setMaterialAt(index, tinted);
