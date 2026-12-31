@@ -1,0 +1,89 @@
+import { Container3D } from '@pixi/3d';
+import { describe, expect, it } from 'vitest';
+
+import { createCityPresentationFeature } from './city-presentation-feature';
+import { createCityModelResources } from '../../render/prefabs';
+import { createFixedCityMap } from '../../simulation/city-map';
+import {
+  createCitySimulation,
+  createCitySimulationGenerator,
+} from '../../simulation/city-simulation';
+
+describe('City presentation readiness', () => {
+  it('counts budgeted roots per pass, resets for a new world, and disposes with a cancelled stage', () => {
+    const resources = createCityModelResources();
+    const root = new Container3D();
+    const presentation = createCityPresentationFeature({
+      generationId: 7,
+      parent: root,
+      resources,
+      getSeed: () => 11,
+      getSelection: () => undefined,
+    });
+    const initialMap = createFixedCityMap(4, 4, 11);
+    const simulation = createCitySimulation(
+      { seed: 11, citySize: 4, stopCount: 4, residentCount: 1, busCount: 0, carCount: 0 },
+      initialMap,
+      presentation.feature,
+    );
+
+    simulation.readFrame();
+    const firstPass = presentation.getStaticReadiness();
+    expect(firstPass.generationId).toBe(7);
+    expect(firstPass.status).toBe('pending');
+    expect(firstPass.totalRoots).toBeGreaterThan(32);
+    expect(firstPass.readyRoots).toBeLessThanOrEqual(32);
+    expect(firstPass.pendingRoots).toBe(firstPass.totalRoots - firstPass.readyRoots);
+
+    let passes = 0;
+    while (presentation.getStaticReadiness().status === 'pending' && passes < 500) {
+      simulation.readFrame();
+      passes += 1;
+    }
+    expect(presentation.getStaticReadiness().status).toBe('ready');
+    expect(presentation.getStaticReadiness().pendingRoots).toBe(0);
+
+    const replacementMap = createFixedCityMap(6, 6, 22);
+    simulation.reset(
+      { seed: 22, citySize: 6, stopCount: 6, residentCount: 1, busCount: 0, carCount: 0 },
+      replacementMap,
+    );
+    expect(presentation.getStaticReadiness()).toMatchObject({
+      generationId: 7,
+      status: 'pending',
+      totalRoots: 0,
+      readyRoots: 0,
+      pendingRoots: 0,
+    });
+    simulation.readFrame();
+    expect(presentation.getStaticReadiness().totalRoots).toBeGreaterThan(0);
+    expect(presentation.getStaticReadiness().readyRoots).toBeLessThanOrEqual(32);
+
+    simulation.dispose();
+    presentation.dispose();
+    expect(presentation.getStaticReadiness().status).toBe('disposed');
+    resources.dispose();
+    root.destroy({ children: true });
+
+    const cancelledResources = createCityModelResources();
+    const cancelledRoot = new Container3D();
+    const cancelledPresentation = createCityPresentationFeature({
+      generationId: 8,
+      parent: cancelledRoot,
+      resources: cancelledResources,
+      getSeed: () => 22,
+      getSelection: () => undefined,
+    });
+    const builder = createCitySimulationGenerator(
+      { seed: 22, citySize: 6, stopCount: 6, residentCount: 10, busCount: 1, carCount: 1 },
+      replacementMap,
+      cancelledPresentation.feature,
+    );
+    builder.next();
+    builder.return(undefined as never);
+    cancelledPresentation.dispose();
+    expect(cancelledPresentation.getStaticReadiness().status).toBe('disposed');
+    cancelledResources.dispose();
+    cancelledRoot.destroy({ children: true });
+  });
+});

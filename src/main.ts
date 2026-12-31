@@ -2,6 +2,7 @@ import '@pixi/3d';
 import './styles/app.css';
 
 import { createCityRenderer } from './render/createCityRenderer';
+import type { CityPresentationStage } from './render/createCityRenderer';
 import { uniqueRoadSegments } from './render/road-layout';
 import { createCitySimulationGenerator } from './simulation/city-simulation';
 import { createGenerationTaskController } from './features/generation/generation-task-controller';
@@ -46,6 +47,9 @@ let lastTimestamp = performance.now();
 let uiElapsed = 0;
 let animationFrame = 0;
 let selectedEntity: { readonly kind: RenderEntityKind; readonly id: number } | undefined;
+let activePresentationStage: CityPresentationStage | undefined;
+let nextPresentationGenerationId = 0;
+let latestPresentationGenerationId = 0;
 type CityPreset = 'trip' | 'city' | 'custom';
 let lastStatsHtml = '';
 let lastWorldInfoHtml = '';
@@ -87,6 +91,15 @@ let pendingSimulationBuild:
       readonly config: typeof currentConfig;
       readonly preset: CityPreset;
       readonly map: CityRenderFrame['map'];
+      readonly stage: CityPresentationStage;
+    }
+  | undefined;
+let pendingPresentationBuild:
+  | {
+      readonly config: typeof currentConfig;
+      readonly preset: CityPreset;
+      readonly simulation: CitySimulation;
+      readonly stage: CityPresentationStage;
     }
   | undefined;
 let pendingGeneratedCity:
@@ -314,9 +327,11 @@ const activateGeneratedCity = (
     return;
   }
 
-  pendingSimulationBuild = { config, preset, map: generatedMap };
+  const stage = activeRenderer.beginMapStage(generatedMap, ++nextPresentationGenerationId);
+  latestPresentationGenerationId = stage.generationId;
+  pendingSimulationBuild = { config, preset, map: generatedMap, stage };
   simulationGeneration.start(
-    createCitySimulationGenerator(config, generatedMap, activeRenderer.presentationFeature),
+    createCitySimulationGenerator(config, generatedMap, stage.presentationFeature),
   );
   shell.generationPanel.hidden = false;
   shell.cancelGenerationButton.disabled = false;
@@ -328,15 +343,19 @@ const activateGeneratedCity = (
 const publishGeneratedCity = (
   config: typeof currentConfig,
   preset: CityPreset,
-  map: CityRenderFrame['map'],
+  nextSimulation: CitySimulation,
+  stage: CityPresentationStage,
 ): void => {
   const activeRenderer = renderer;
-  const nextSimulation = simulationGeneration.takeResult();
-  if (!activeRenderer || !nextSimulation) {
+  if (!activeRenderer || stage.generationId !== latestPresentationGenerationId) {
+    nextSimulation.dispose();
+    stage.dispose();
     return;
   }
 
   const previousSimulation = simulation;
+  const previousPresentationStage = activePresentationStage;
+  stage.activate();
   const previousWorldListener = detachSimulationWorldListener;
   detachSimulationWorldListener = nextSimulation.onEcsWorldChanged((world) => {
     cityDevtools.replaceWorld(world);
@@ -344,6 +363,8 @@ const publishGeneratedCity = (
   simulation = nextSimulation;
   previousWorldListener?.();
   previousSimulation?.dispose();
+  previousPresentationStage?.dispose();
+  activePresentationStage = stage;
   currentConfig = config;
   currentPreset = preset;
   shell.presetSelect.value = preset;
@@ -351,7 +372,6 @@ const publishGeneratedCity = (
   shell.cancelGenerationButton.disabled = false;
   shell.status.textContent = '3D scene ready';
   selectedEntity = undefined;
-  activeRenderer.prepareMap(map);
   cachedMap = undefined;
   cachedWorldMetrics = undefined;
   lastStopsHtml = '';
@@ -391,6 +411,7 @@ void createCityRenderer(shell.viewport)
       lastTimestamp = timestamp;
       advanceMapSetup();
       advanceSimulationBuild();
+      advancePresentationBuild();
       if (simulation && running) {
         simulation.advance(elapsed, speed);
       }
@@ -433,10 +454,16 @@ shell.resetButton.addEventListener('click', () => {
 shell.cancelGenerationButton.addEventListener('click', () => {
   const cancelledMap = mapGeneration.cancel();
   const cancelledSimulation = simulationGeneration.cancel();
-  if (cancelledMap || cancelledSimulation || pendingGeneratedCity) {
+  if (
+    cancelledMap ||
+    cancelledSimulation ||
+    pendingGeneratedCity ||
+    pendingSimulationBuild ||
+    pendingPresentationBuild
+  ) {
+    discardPendingPresentation();
     pendingConfig = undefined;
     pendingPreset = undefined;
-    pendingSimulationBuild = undefined;
     pendingGeneratedCity = undefined;
     restoreConfigControls();
     shell.generationPanel.hidden = true;
@@ -508,9 +535,12 @@ const disposeApp = (): void => {
   cancelAnimationFrame(animationFrame);
   mapGeneration.cancel();
   simulationGeneration.cancel();
+  discardPendingPresentation();
   detachSimulationWorldListener?.();
   detachSimulationWorldListener = undefined;
   simulation?.dispose();
+  activePresentationStage?.dispose();
+  activePresentationStage = undefined;
   cityDevtools.dispose();
   renderer?.destroy();
 };
@@ -536,7 +566,7 @@ function applyPreset(preset: 'trip' | 'city'): void {
 /** Starts or replaces a browser map task while the current simulation stays usable. */
 function startMapSetup(config: typeof currentConfig, preset: CityPreset): void {
   simulationGeneration.cancel();
-  pendingSimulationBuild = undefined;
+  discardPendingPresentation();
   pendingGeneratedCity = undefined;
   pendingConfig = { ...config };
   pendingPreset = preset;
@@ -552,6 +582,18 @@ function startMapSetup(config: typeof currentConfig, preset: CityPreset): void {
   shell.status.textContent = 'Generating city map';
 }
 
+/** Disposes a cancelled candidate without disturbing the current active scene. */
+function discardPendingPresentation(): void {
+  const pendingBuild = pendingSimulationBuild;
+  pendingSimulationBuild = undefined;
+  pendingBuild?.stage.dispose();
+
+  const pendingPresentation = pendingPresentationBuild;
+  pendingPresentationBuild = undefined;
+  pendingPresentation?.simulation.dispose();
+  pendingPresentation?.stage.dispose();
+}
+
 /** Advances staged ECS entity creation while the current runtime remains active. */
 function advanceSimulationBuild(): void {
   const pending = pendingSimulationBuild;
@@ -565,14 +607,60 @@ function advanceSimulationBuild(): void {
   }
   if (progress.status === 'failed') {
     pendingSimulationBuild = undefined;
+    pending.stage.dispose();
     shell.generationStatus.textContent = `Entity setup failed: ${progress.error ?? 'Unknown error'}`;
     return;
   }
   if (progress.status !== 'completed') {
     return;
   }
+  const nextSimulation = simulationGeneration.takeResult();
   pendingSimulationBuild = undefined;
-  publishGeneratedCity(pending.config, pending.preset, pending.map);
+  if (!nextSimulation) {
+    pending.stage.dispose();
+    return;
+  }
+  pendingPresentationBuild = {
+    config: pending.config,
+    preset: pending.preset,
+    simulation: nextSimulation,
+    stage: pending.stage,
+  };
+  shell.generationStatus.textContent = 'Preparing static scene…';
+}
+
+/** Advances hidden ECS-owned roots until the staged map can be shown whole. */
+function advancePresentationBuild(): void {
+  const pending = pendingPresentationBuild;
+  if (!pending) {
+    return;
+  }
+  if (pending.stage.generationId !== latestPresentationGenerationId) {
+    pendingPresentationBuild = undefined;
+    pending.simulation.dispose();
+    pending.stage.dispose();
+    return;
+  }
+
+  pending.simulation.readFrame();
+  const readiness = pending.stage.getReadiness();
+  if (readiness.status === 'disposed') {
+    pendingPresentationBuild = undefined;
+    pending.simulation.dispose();
+    return;
+  }
+  shell.generationProgress.max = Math.max(1, readiness.totalRoots);
+  shell.generationProgress.value = readiness.readyRoots;
+  shell.generationStatus.textContent =
+    readiness.status === 'ready'
+      ? 'Activating complete scene…'
+      : `Creating static views · ${readiness.readyRoots} / ${readiness.totalRoots}`;
+  if (readiness.status !== 'ready') {
+    return;
+  }
+
+  pendingPresentationBuild = undefined;
+  publishGeneratedCity(pending.config, pending.preset, pending.simulation, pending.stage);
 }
 
 /** Advances map work independently of the simulation pause control. */

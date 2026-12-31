@@ -1,4 +1,4 @@
-import { all, createFeature, none, type Entity } from '@forge-ecs/core';
+import { all, createFeature, none, type Entity, type FeatureDef } from '@forge-ecs/core';
 import type { Container3D, Material3D } from '@pixi/3d';
 import {
   createPixi3DFeature,
@@ -71,6 +71,7 @@ export interface CityPresentationSelection {
 
 /** Per-renderer context used by the same-World actor presentation feature. */
 export interface CityPresentationFeatureOptions {
+  readonly generationId: number;
   readonly parent: Container3D;
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
@@ -79,10 +80,39 @@ export interface CityPresentationFeatureOptions {
   readonly staticCreationBudget?: number;
 }
 
+/** Actual ECS-owned static presentation work for one staged map generation. */
+export interface CityStaticPresentationReadiness {
+  readonly generationId: number;
+  readonly status: 'pending' | 'ready' | 'disposed';
+  readonly totalRoots: number;
+  readonly readyRoots: number;
+  readonly pendingRoots: number;
+}
+
+/** Presentation feature plus generation-scoped static readiness. */
+export interface CityPresentationFeatureHandle {
+  readonly feature: FeatureDef;
+  getStaticReadiness(): CityStaticPresentationReadiness;
+  dispose(): void;
+}
+
 /** Registers City model references directly on their simulation entities. */
-export function createCityPresentationFeature(options: CityPresentationFeatureOptions) {
+export function createCityPresentationFeature(
+  options: CityPresentationFeatureOptions,
+): CityPresentationFeatureHandle {
   const staticCreationBudget = options.staticCreationBudget ?? 32;
   let bridgeAlpha = 1;
+  let staticReadiness: CityStaticPresentationReadiness = {
+    generationId: options.generationId,
+    status: 'pending',
+    totalRoots: 0,
+    readyRoots: 0,
+    pendingRoots: 0,
+  };
+  let staticRootTotal = 0;
+  let staticRootsReady = 0;
+  let staticRootCountInitialized = false;
+  let featureDisposed = false;
 
   if (!Number.isSafeInteger(staticCreationBudget) || staticCreationBudget < 1) {
     throw new RangeError('City static creation budget must be a positive safe integer.');
@@ -105,14 +135,27 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
     mapPose: mapLogicalXYToWorldXZ,
   });
 
-  return createFeature({
+  const feature = createFeature({
     registerTypes(world) {
       pixiFeature.registerTypes?.(world);
       world.types.component(CityPresentationView);
     },
     registerSystems(world) {
+      staticReadiness = {
+        generationId: options.generationId,
+        status: 'pending',
+        totalRoots: 0,
+        readyRoots: 0,
+        pendingRoots: 0,
+      };
+      staticRootTotal = 0;
+      staticRootsReady = 0;
+      staticRootCountInitialized = false;
       pixiFeature.registerSystems?.(world);
       world.systems.addRender((alpha, ecs) => {
+        if (featureDisposed) {
+          return;
+        }
         bridgeAlpha = alpha;
         ecs.query(all(Position, ResidentTag, ResidentData)).forEach((entity) => {
           syncEntity(entity, 'resident', options);
@@ -124,16 +167,44 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
           syncEntity(entity, 'bus', options);
         });
 
+        if (!staticRootCountInitialized) {
+          const countRoots = (query: {
+            forEach(callback: (entity: Entity) => void): void;
+          }): void => {
+            query.forEach((entity) => {
+              staticRootTotal += 1;
+              if (entity.has(CityPresentationView)) {
+                staticRootsReady += 1;
+              }
+            });
+          };
+          countRoots(ecs.query(all(Position, CityRoadSurfaceVisual)));
+          countRoots(ecs.query(all(Position, CityGroundVisual)));
+          countRoots(ecs.query(all(Position, NodeData, CityEntranceVisual)));
+          countRoots(ecs.query(all(Position, NodeData, CityRoadJunctionVisual)));
+          countRoots(ecs.query(all(Position, CityCrosswalkVisual)));
+          countRoots(ecs.query(all(Position, Rotation, CityParkVisual)));
+          countRoots(ecs.query(all(Position, CityStaticVisual)));
+          countRoots(ecs.query(all(Position, CityStopVisual)));
+          staticRootCountInitialized = true;
+        }
+
+        let remainingCreations = staticCreationBudget;
         ecs
           .query(all(Position, CityRoadSurfaceVisual), none(CityPresentationView))
           .forEach((entity) => {
+            if (remainingCreations <= 0) {
+              return;
+            }
+
             syncRoadSurfaceEntity(entity, entity.read(CityRoadSurfaceVisual), options);
+            remainingCreations -= 1;
+            staticRootsReady += 1;
           });
         ecs.query(all(Position, CityRoadSurfaceVisual, CityPresentationView)).forEach((entity) => {
           syncRoadSurfacePose(entity);
         });
 
-        let remainingCreations = staticCreationBudget;
         ecs.query(all(Position, CityGroundVisual), none(CityPresentationView)).forEach((entity) => {
           if (remainingCreations <= 0) {
             return;
@@ -141,6 +212,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
           syncGroundEntity(entity, entity.read(CityGroundVisual), options);
           remainingCreations -= 1;
+          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityGroundVisual, CityPresentationView)).forEach((entity) => {
           syncGroundPose(entity);
@@ -154,6 +226,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
             syncEntranceEntity(entity, entity.read(CityEntranceVisual), options);
             remainingCreations -= 1;
+            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, NodeData, CityEntranceVisual, CityPresentationView))
@@ -169,6 +242,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
             syncRoadJunctionEntity(entity, entity.read(CityRoadJunctionVisual), options);
             remainingCreations -= 1;
+            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, NodeData, CityRoadJunctionVisual, CityPresentationView))
@@ -184,6 +258,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
             syncCrosswalkEntity(entity, entity.read(CityCrosswalkVisual), options);
             remainingCreations -= 1;
+            staticRootsReady += 1;
           });
         ecs.query(all(Position, CityCrosswalkVisual, CityPresentationView)).forEach((entity) => {
           syncCrosswalkPose(entity);
@@ -197,6 +272,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
             syncParkEntity(entity, entity.read(CityParkVisual), options);
             remainingCreations -= 1;
+            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, Rotation, CityParkVisual, CityPresentationView))
@@ -210,6 +286,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
           syncStaticEntity(entity, entity.read(CityStaticVisual), options);
           remainingCreations -= 1;
+          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityStaticVisual, CityPresentationView)).forEach((entity) => {
           syncStaticPose(entity);
@@ -221,13 +298,43 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
 
           syncStopEntity(entity, entity.read(CityStopVisual), options);
           remainingCreations -= 1;
+          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityStopVisual, CityPresentationView)).forEach((entity) => {
           syncStopPose(entity, options);
         });
+
+        const pendingRoots = Math.max(0, staticRootTotal - staticRootsReady);
+        staticReadiness = {
+          generationId: options.generationId,
+          status: pendingRoots === 0 ? 'ready' : 'pending',
+          totalRoots: staticRootTotal,
+          readyRoots: staticRootsReady,
+          pendingRoots,
+        };
       }, 1000);
     },
   });
+
+  return {
+    feature,
+    getStaticReadiness() {
+      return staticReadiness;
+    },
+    dispose() {
+      if (featureDisposed) {
+        return;
+      }
+      featureDisposed = true;
+      staticReadiness = {
+        generationId: options.generationId,
+        status: 'disposed',
+        totalRoots: staticRootTotal,
+        readyRoots: staticRootsReady,
+        pendingRoots: Math.max(0, staticRootTotal - staticRootsReady),
+      };
+    },
+  };
 }
 
 function syncEntranceEntity(

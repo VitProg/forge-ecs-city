@@ -9,14 +9,16 @@ import {
 } from '@pixi/3d';
 import { Application } from 'pixi.js';
 import type { FeatureDef } from '@forge-ecs/core';
-
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
-import type { CityPresentationSelection } from '../features/presentation/city-presentation-feature';
+import type {
+  CityPresentationSelection,
+  CityStaticPresentationReadiness,
+} from '../features/presentation/city-presentation-feature';
 import {
   isTapWithinThreshold,
   pickEntityAtScreen,
@@ -46,14 +48,26 @@ export interface SceneMeshStats {
 }
 
 export interface CityRenderer {
-  readonly presentationFeature: FeatureDef;
-  prepareMap(map: CityMap): void;
+  beginMapStage(map: CityMap, generationId: number): CityPresentationStage;
   render(frame: CityRenderFrame, selection?: SceneSelection): void;
   getSceneMeshStats(): SceneMeshStats;
   setEntityPickHandler(handler: (selection: SceneSelection | undefined) => void): void;
   fitCity(): void;
   streetView(): void;
   destroy(): void;
+}
+
+/** Hidden map root that can be built incrementally before activation. */
+export interface CityPresentationStage {
+  readonly generationId: number;
+  readonly presentationFeature: FeatureDef;
+  getReadiness(): CityStaticPresentationReadiness;
+  activate(): void;
+  dispose(): void;
+}
+
+interface RendererPresentationStage extends CityPresentationStage {
+  readonly root: Container3D;
 }
 
 /** Creates the 3D city scene and its touch-friendly orbit camera. */
@@ -109,23 +123,14 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let targetY = 1.6;
   let currentView: 'street' | 'overview' = 'street';
   let cityMap: CityMap | undefined;
+  let activeStage: RendererPresentationStage | undefined;
+  const stages = new Set<RendererPresentationStage>();
   let presentationSelection: SceneSelection | undefined;
   let destroyed = false;
   let latestFrame: CityRenderFrame | undefined;
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
   let fpsWindowStartedAt = performance.now();
   let fpsWindowFrames = 0;
-
-  const presentationFeature = createCityPresentationFeature({
-    parent: view.root,
-    resources: presentationResources,
-    getSeed: () => cityMap?.seed ?? 0,
-    getSelection: (): CityPresentationSelection | undefined => {
-      const current = presentationSelection;
-
-      return current ? { kind: current.kind, id: current.id } : undefined;
-    },
-  });
 
   const material = (color: number): Material3D => {
     let value = materials.get(color);
@@ -457,9 +462,67 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   streetView();
 
   return {
-    presentationFeature,
-    prepareMap(map) {
-      cityMap = map;
+    beginMapStage(map, generationId) {
+      const root = new Container3D();
+      root.visible = false;
+      view.root.addChild(root);
+      const presentation = createCityPresentationFeature({
+        generationId,
+        parent: root,
+        resources: presentationResources,
+        getSeed: () => map.seed ?? 0,
+        getSelection: (): CityPresentationSelection | undefined => {
+          const current = presentationSelection;
+          return current ? { kind: current.kind, id: current.id } : undefined;
+        },
+      });
+      let disposed = false;
+      const stage: RendererPresentationStage = {
+        root,
+        generationId,
+        presentationFeature: presentation.feature,
+        getReadiness: () =>
+          disposed
+            ? {
+                generationId,
+                status: 'disposed',
+                totalRoots: 0,
+                readyRoots: 0,
+                pendingRoots: 0,
+              }
+            : presentation.getStaticReadiness(),
+        activate() {
+          if (disposed) {
+            throw new Error('Cannot activate a disposed City presentation stage.');
+          }
+          if (presentation.getStaticReadiness().status !== 'ready') {
+            throw new Error(
+              'Cannot activate a City presentation stage before static roots are ready.',
+            );
+          }
+          if (activeStage && activeStage !== stage) {
+            activeStage.root.visible = false;
+          }
+          activeStage = stage;
+          cityMap = map;
+          root.visible = true;
+        },
+        dispose() {
+          if (disposed) {
+            return;
+          }
+          disposed = true;
+          if (activeStage === stage) {
+            activeStage = undefined;
+            cityMap = undefined;
+          }
+          stages.delete(stage);
+          presentation.dispose();
+          root.destroy({ children: true, geometry: false, material: false });
+        },
+      };
+      stages.add(stage);
+      return stage;
     },
     render(frame, selection) {
       latestFrame = frame;
@@ -525,6 +588,9 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       app.canvas.removeEventListener('contextmenu', contextMenu);
       for (const value of materials.values()) {
         value.destroy();
+      }
+      for (const stage of [...stages]) {
+        stage.dispose();
       }
       presentationResources.dispose();
       BOX.destroy();
