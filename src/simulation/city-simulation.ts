@@ -66,6 +66,7 @@ import type {
   RenderStopRecord,
   SelectedDebugRecord,
   SelectedStopRecord,
+  VehicleWaitReason,
 } from '../shared/contracts';
 import { createFixedCityMap } from './city-map';
 import { createWalkingRouteIndex } from './walking-route-index';
@@ -2050,7 +2051,7 @@ function readFrame(
       },
     ];
   });
-  const selectedDebug = createSelectedDebug(context, map, entities);
+  const selectedDebug = createSelectedDebug(context, map);
   const selectedStop = createSelectedStop(world, context, map);
 
   return {
@@ -2068,7 +2069,6 @@ function readFrame(
 function createSelectedDebug(
   context: SimulationContext,
   map: CityMap,
-  entities: readonly RenderEntityRecord[],
 ): SelectedDebugRecord | undefined {
   const selected = context.selectedEntity;
 
@@ -2077,15 +2077,6 @@ function createSelectedDebug(
   }
 
   if (selected.kind === 'stop') {
-    return undefined;
-  }
-
-  const record = entities.find(
-    (entity) => entity.kind === selected.kind && entity.id === selected.id,
-  );
-
-  if (!record) {
-    context.selectedEntity = undefined;
     return undefined;
   }
 
@@ -2103,11 +2094,14 @@ function createSelectedDebug(
 
   const position = entity.read(Position);
   let remainingPoints: Point2[] = [{ x: position.x, y: position.y }];
-  let targetId = record.targetId;
-  let reason = record.waitReason;
+  let targetId: string | undefined;
+  let reason: VehicleWaitReason | undefined;
+  let status: string;
 
   if (selected.kind === 'resident') {
     const resident = entity.read(ResidentData);
+    status = resident.stage;
+    targetId = resident.crosswalkId || resident.targetNodeId;
 
     if (resident.stage !== 'riding' && resident.targetNodeId) {
       const path = getResidentWalkPath(context, resident);
@@ -2123,6 +2117,7 @@ function createSelectedDebug(
     }
   } else if (selected.kind === 'bus') {
     const bus = entity.read(BusData);
+    status = bus.yielding ? 'yielding' : bus.atStop ? 'at-stop' : 'driving';
     const route = getCachedBusRoutePoints(context, map, bus.routeIndex);
     remainingPoints = getRemainingPolylinePoints(
       route,
@@ -2133,6 +2128,7 @@ function createSelectedDebug(
     reason = bus.waitReason;
   } else {
     const car = entity.read(CarData);
+    status = car.yielding ? 'yielding' : car.stopped ? 'stopped' : 'driving';
     const progress = readCityCarPathProgress(context, map, entity, car);
     remainingPoints = createCarGoalRoutePoints(
       context,
@@ -2151,7 +2147,7 @@ function createSelectedDebug(
   return {
     id: selected.id,
     kind: selected.kind,
-    status: record.state ?? record.stage ?? 'unknown',
+    status,
     targetId,
     reason,
     remainingPoints: remainingPoints.slice(0, 32),

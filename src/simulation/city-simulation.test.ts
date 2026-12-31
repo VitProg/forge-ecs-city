@@ -297,6 +297,12 @@ describe('city simulation', () => {
     const initialFrame = simulation.readFrame();
     expect(bus.current.x).toBeCloseTo(firstStop.position.x, 3);
     expect(bus.current.z).toBeCloseTo(firstStop.position.y - 0.56, 2);
+    const selectedBusRecord = initialFrame.entities.find(
+      (entity) => entity.kind === 'bus' && entity.id === bus.id,
+    );
+    expect(initialFrame.selectedDebug?.status).toBe(selectedBusRecord?.state);
+    expect(initialFrame.selectedDebug?.targetId).toBe(selectedBusRecord?.targetId);
+    expect(initialFrame.selectedDebug?.reason).toBe(selectedBusRecord?.waitReason);
     expect(initialFrame.selectedDebug?.remainingPoints[0]?.y).toBeCloseTo(
       firstStop.position.y - 0.56,
       2,
