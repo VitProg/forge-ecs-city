@@ -189,17 +189,20 @@ importers:
   .:
     dependencies:
       '@forge-ecs/core':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.5.2
+        version: 0.5.2
       '@forge-ecs/movement':
         specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.0)
-      '@forge-ecs/spatial':
+        version: 0.1.0(@forge-ecs/core@0.5.2)
+      '@forge-ecs/path-following':
         specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.0)
+        version: 0.1.0(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))
+      '@forge-ecs/spatial':
+        specifier: 0.2.0
+        version: 0.2.0(@forge-ecs/core@0.5.2)
       '@forge-ecs/utility-ai':
         specifier: 0.2.0
-        version: 0.2.0(@forge-ecs/core@0.5.0)
+        version: 0.2.0(@forge-ecs/core@0.5.2)
       '@pixi/3d':
         specifier: 0.2.1
         version: 0.2.1(pixi.js@8.24.0)
@@ -282,8 +285,8 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@forge-ecs/core@0.5.0':
-    resolution: {integrity: sha512-oVcORrh9mko1c1F83MMwFNrFBFgVR/J+FMgYkzalZpUZorxNgb7FhYk3x8uRVOg5+DBQHv8jvZ0kMLfX45ZbMw==}
+  '@forge-ecs/core@0.5.2':
+    resolution: {integrity: sha512-+ykDBdx6mS7jRdBp7rgGpuuoMn+wG+GUW+PZqw/sfwZWP+IHnYqEUqFnigrC8g8z5/En7ejnaJseNK42SMsa7Q==}
     engines: {node: '>=22'}
 
   '@forge-ecs/movement@0.1.0':
@@ -292,8 +295,15 @@ packages:
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
 
-  '@forge-ecs/spatial@0.1.0':
-    resolution: {integrity: sha512-0Qj8cHTBVUBB5o6Ggm/th7L/AZCCsN1+bNxGXJh/de7iUbv7qXULxNit/W/o5cwimX4afSCCjSVKQ+hQzAVAbw==}
+  '@forge-ecs/path-following@0.1.0':
+    resolution: {integrity: sha512-tUAFcqZ2hpYDJMN8zH0Ri76c6HfRCGABzYHBzJSp8TTq8+waUDGTzMQ14+yaS4Lfk4ScHdvRkYBLyh8+AmtmoQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@forge-ecs/core': ^0.5.0
+      '@forge-ecs/movement': ^0.1.0
+
+  '@forge-ecs/spatial@0.2.0':
+    resolution: {integrity: sha512-B9/ZBF6Edroa69N/B2g7AOLc2kZBRa7I9R/bI7vbKjgpBjqRUyYdiXif+C5ij6oO44YhSQ6MqyuiSzycNyDqhg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
@@ -388,42 +398,36 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   '@rolldown/binding-linux-arm64-musl@1.6.0':
     resolution: {integrity: sha512-i1FzHA/zY03Ri01exOVOjfDEGn2agbJFWcVjUdr13dGHfoLk6L4O/sN/3eyBBhtFJkPamKYols5Z2fIFk7GonA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   '@rolldown/binding-linux-ppc64-gnu@1.6.0':
     resolution: {integrity: sha512-2Yj9aJhXZUXjg832eLgdqx1MFqsLWLC0285bJOPDk8xywNaDMqUo+hDhglwDA0/sj25U0RzB7wGZBxbHGWKxug==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [ppc64]
     os: [linux]
-    libc: [glibc]
 
   '@rolldown/binding-linux-s390x-gnu@1.6.0':
     resolution: {integrity: sha512-t3ULUwmiMOnCY/g7FlqGJMbjiNZ0L0JcwD9LKQfo+UOVgC2EYStbptS7E0CkyquNAv1RuVISfLgjkLyNo9KIlw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [s390x]
     os: [linux]
-    libc: [glibc]
 
   '@rolldown/binding-linux-x64-gnu@1.6.0':
     resolution: {integrity: sha512-Y9Re7e4aVfA/lfgVMbbMb9+D2d4kZzqnIz1EpfM38anIuz2fE1TkJt+143oXY7qvOk+lyVBxljBXWaWRdUZlCg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@rolldown/binding-linux-x64-musl@1.6.0':
     resolution: {integrity: sha512-OxehJv+vK1JmD950aDJ60SdunzRWgXs3CEu0L7TSObEN9KLfK6ivszN2t7U+Yyd5oFK7ltkkfd3IAdio5triJw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   '@rolldown/binding-openharmony-arm64@1.6.0':
     resolution: {integrity: sha512-RaxEZO6i52uiwpySyPtHtt+5piyxCGuK+3wKiR79rYpEa8S0/4ckQ4589m8yhRZuRWuZo8JsmfhT/LDF8GbLCA==}
@@ -460,8 +464,9 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
-  '@types/earcut@3.0.0':
-    resolution: {integrity: sha512-k/9fOUGO39yd2sCjrbAJvGDEQvRwRnQIZlBz43roGwUZo5SHAmyVvSFyaVVZkicRVCaDXPKlbxrUcBuJoSWunQ==}
+  '@types/earcut@3.2.4':
+    resolution: {integrity: sha512-I688mi107oflZOpzhs4EwasCN4ycLlZHf7XAGhM6EQIHEJkRTEuTL08lemIZOQ1YAACJoNoCzAiSDCJujpJLHA==}
+    deprecated: This is a stub types definition. earcut provides its own type definitions, so you do not need this installed.
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
@@ -964,28 +969,24 @@ packages:
     engines: {node: '>= 12.0.0'}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   lightningcss-linux-arm64-musl@1.33.0:
     resolution: {integrity: sha512-yiO5ROMuYQgXbC60yjZU5CYSFZGKXL0HFATXt9mHJn1+zW55oCtMI9NfcVhYLMFDL7gV7oBPon/EmMMGg2OvtQ==}
     engines: {node: '>= 12.0.0'}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   lightningcss-linux-x64-gnu@1.33.0:
     resolution: {integrity: sha512-ar+Ju7LmcN0Jo4FpL4hpFybwNG9/3A/Br5KW2n2jyODg3MEZXaDYADdemoNS+BDNfMgKvylJLj4S5tyRActuAg==}
     engines: {node: '>= 12.0.0'}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   lightningcss-linux-x64-musl@1.33.0:
     resolution: {integrity: sha512-RYiYbkokw0trfKqqzfF55lginwEPrD3OJDfTuJzFs1MK6iFnDenaz1fqLLtX4ITG3OktJQXOeTaw1awrBAlZPw==}
     engines: {node: '>= 12.0.0'}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   lightningcss-win32-arm64-msvc@1.33.0:
     resolution: {integrity: sha512-1K+MPfLSFVpphzpdbfkhlWk6wBrTObBzS2T6db10PNOZgR9GoVsAWzwNyuhUYYbTp23j+4RrncfujZ4uAzXvwA==}
@@ -1319,19 +1320,24 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@forge-ecs/core@0.5.0': {}
+  '@forge-ecs/core@0.5.2': {}
 
-  '@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.0)':
+  '@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2)':
     dependencies:
-      '@forge-ecs/core': 0.5.0
+      '@forge-ecs/core': 0.5.2
 
-  '@forge-ecs/spatial@0.1.0(@forge-ecs/core@0.5.0)':
+  '@forge-ecs/path-following@0.1.0(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))':
     dependencies:
-      '@forge-ecs/core': 0.5.0
+      '@forge-ecs/core': 0.5.2
+      '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.2)
 
-  '@forge-ecs/utility-ai@0.2.0(@forge-ecs/core@0.5.0)':
+  '@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.2)':
     dependencies:
-      '@forge-ecs/core': 0.5.0
+      '@forge-ecs/core': 0.5.2
+
+  '@forge-ecs/utility-ai@0.2.0(@forge-ecs/core@0.5.2)':
+    dependencies:
+      '@forge-ecs/core': 0.5.2
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -1429,7 +1435,9 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
-  '@types/earcut@3.0.0': {}
+  '@types/earcut@3.2.4':
+    dependencies:
+      earcut: 3.3.0
 
   '@types/estree@1.0.11': {}
 
@@ -1960,7 +1968,7 @@ snapshots:
 
   pixi.js@8.24.0:
     dependencies:
-      '@types/earcut': 3.0.0
+      '@types/earcut': 3.2.4
       '@webgpu/types': 0.1.74
       '@xmldom/xmldom': 0.8.15
       colord: 2.14.1

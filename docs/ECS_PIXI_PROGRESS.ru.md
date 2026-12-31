@@ -6,7 +6,7 @@
 
 ## Актуально
 
-Текущий checkpoint находится в разделе [результатов City](#текущий-checkpoint-city): динамика, house/tree/office, stop/shelter и streetlight views проходят через ECS с лимитом 32 статичных views за кадр; layout и ECS spawn staged. Roads, props и batch-окна остаются renderer-owned, shared packages не подключены и не опубликованы. Разделы ниже фиксируют более ранние этапы и не должны восприниматься как текущий список оставшихся работ.
+Текущий checkpoint находится в разделе [результатов City](#текущий-checkpoint-city): shared movement обслуживает Position/PreviousPosition, а shared line sampling используется только для автомобильных поворотов. Dynamic и static ECS views, staged spawn и оставшиеся renderer-owned roads/props/windows описаны там же. Разделы ниже фиксируют более ранние этапы и не должны восприниматься как текущий список оставшихся работ.
 
 ## Исходная точка
 
@@ -171,8 +171,8 @@ createFixedCityMapGenerator действительно останавливае�
 
 ## Текущий checkpoint City
 
-Динамические сущности, house/tree/office volumes, shelter-модели и фонари проходят через ECS; stop view использует existing platform-node entity, создание ограничено 32 views за кадр, а office windows остаются в renderer-owned batch.
-Layout и ECS spawn разделены на staged-фазы; roads и props остаются renderer-owned, shared packages не подключены и не опубликованы.
+City использует shared movement для `Position`/`PreviousPosition` и shared line sampling только на автомобильных поворотах; движение, единая history system, bus paths и остальная маршрутная логика пока остаются City-owned.
+Динамические сущности, house/tree/office volumes, shelters и фонари проходят через ECS с лимитом 32 views за кадр; roads, props и office windows остаются renderer-owned, а остальные shared packages ещё не подключены.
 
 ## Подключение опубликованного movement
 

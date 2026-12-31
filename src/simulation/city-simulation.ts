@@ -31,6 +31,7 @@ import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relati
 import { all, createWorld, type Entity, type FeatureDef, type World } from '@forge-ecs/core';
 import { createUtilityAI } from '@forge-ecs/utility-ai';
 import { createSpatialIndex } from '@forge-ecs/spatial';
+import { createPreparedPolylineSampler } from '../features/traffic/prepared-polyline-sampler';
 import {
   createPedestrianCrowdIndex,
   PedestrianQueueSlots,
@@ -197,6 +198,30 @@ export function* createCitySimulationGenerator(
         },
       });
     };
+    const carTurnPointsByKey = new Map<string, readonly Point2[]>();
+    const preparedCarPolylineSampler = createPreparedPolylineSampler();
+    const getCachedCarTurnPath = (
+      incoming: CityMap['edges'][number],
+      outgoing: CityMap['edges'][number],
+      laneOffset: number,
+      nodesById: SimulationContext['nodesById'],
+    ): readonly Point2[] => {
+      const key = JSON.stringify([incoming.id, outgoing.id, laneOffset]);
+      const cached = carTurnPointsByKey.get(key);
+
+      if (cached) {
+        return cached;
+      }
+
+      const points = Object.freeze(
+        createVehicleTurnPath(map, incoming, outgoing, laneOffset, nodesById).map((point) =>
+          Object.freeze({ x: point.x, y: point.y }),
+        ),
+      );
+      carTurnPointsByKey.set(key, points);
+
+      return points;
+    };
     const carMovementPolicy: CarMovementPolicy = {
       createCarRemainingRoutePoints,
       constrainMoveForTrafficLeader,
@@ -209,10 +234,20 @@ export function* createCitySimulationGenerator(
       vehicleRouteCrossesCrosswalk,
       getJunctionStopLineDistance,
       distanceToCrosswalk,
-      createVehicleTurnPath,
+      createVehicleTurnPath(_map, incoming, outgoing, laneOffset, nodesById) {
+        return getCachedCarTurnPath(incoming, outgoing, laneOffset, nodesById);
+      },
       getPolylineLength,
-      pointOnPolyline,
-      directionOnPolyline,
+      sampleTurnPath(points, routeDistance) {
+        const sample = preparedCarPolylineSampler(points, routeDistance);
+
+        return (
+          sample ?? {
+            position: points.at(-1) ?? { x: 0, y: 0 },
+            tangent: { x: 1, y: 0 },
+          }
+        );
+      },
       positionOnRoadEdge,
       directionVectorOfRoadEdge,
       rotationYFromPlanarDirection,

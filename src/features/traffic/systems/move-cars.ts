@@ -19,6 +19,12 @@ type CarMovementState = Readonly<{
   turnProgress: number;
 }>;
 
+/** Position and tangent sampled from the existing line-segment turn points. */
+export interface CarTurnSample {
+  readonly position: Point2;
+  readonly tangent: Point2;
+}
+
 /** Runtime geometry and safety policies used by car movement. */
 export interface CarMovementPolicy {
   createCarRemainingRoutePoints(
@@ -67,10 +73,9 @@ export interface CarMovementPolicy {
     outgoing: CityMap['edges'][number],
     laneOffset: number,
     nodesById: SimulationContext['nodesById'],
-  ): Point2[];
+  ): readonly Point2[];
   getPolylineLength(points: readonly Point2[]): number;
-  pointOnPolyline(points: readonly Point2[], routeDistance: number): Point2;
-  directionOnPolyline(points: readonly Point2[], routeDistance: number): Point2;
+  sampleTurnPath(points: readonly Point2[], routeDistance: number): CarTurnSample;
   positionOnRoadEdge(
     map: CityMap,
     edge: CityMap['edges'][number],
@@ -104,8 +109,7 @@ export function moveCars(
     distanceToCrosswalk,
     createVehicleTurnPath,
     getPolylineLength,
-    pointOnPolyline,
-    directionOnPolyline,
+    sampleTurnPath,
     positionOnRoadEdge,
     directionVectorOfRoadEdge,
     rotationYFromPlanarDirection,
@@ -315,11 +319,10 @@ export function moveCars(
           data.rotationY = rotationYFromPlanarDirection(nextDirection);
         }
       } else {
-        const turnPosition = pointOnPolyline(turnPath, data.turnProgress);
-        const turnDirection = directionOnPolyline(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnPosition.x;
-        car.entity.ref(Position).y = turnPosition.y;
-        data.rotationY = rotationYFromPlanarDirection(turnDirection);
+        const turnSample = sampleTurnPath(turnPath, data.turnProgress);
+        car.entity.ref(Position).x = turnSample.position.x;
+        car.entity.ref(Position).y = turnSample.position.y;
+        data.rotationY = rotationYFromPlanarDirection(turnSample.tangent);
       }
 
       data.stopped = moveDistance <= 0.0001;
@@ -380,11 +383,10 @@ export function moveCars(
           data.rotationY = rotationYFromPlanarDirection(nextDirection);
         }
       } else {
-        const turnPosition = pointOnPolyline(turnPath, data.turnProgress);
-        const turnDirection = directionOnPolyline(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnPosition.x;
-        car.entity.ref(Position).y = turnPosition.y;
-        data.rotationY = rotationYFromPlanarDirection(turnDirection);
+        const turnSample = sampleTurnPath(turnPath, data.turnProgress);
+        car.entity.ref(Position).x = turnSample.position.x;
+        car.entity.ref(Position).y = turnSample.position.y;
+        data.rotationY = rotationYFromPlanarDirection(turnSample.tangent);
       }
 
       data.stopped = moveDistance <= 0.0001;
