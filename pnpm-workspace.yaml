@@ -7,6 +7,7 @@ allowBuilds:
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@forge-ecs/core@0.5.0'
+  - '@forge-ecs/movement@0.1.0'
   - '@forge-ecs/spatial@0.1.0'
   - '@forge-ecs/utility-ai@0.2.0'
 

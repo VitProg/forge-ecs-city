@@ -1,6 +1,6 @@
 import { copyPositionHistorySystem } from './systems/copy-position-history-system';
 import { createFeature } from '@forge-ecs/core';
-import { Position, PreviousPosition } from './components/position';
+import { Position, PreviousPosition } from '@forge-ecs/movement';
 
 /** Registers the descriptors owned by this City domain. */
 export const CityMovementFeature = createFeature({

@@ -191,6 +191,9 @@ importers:
       '@forge-ecs/core':
         specifier: 0.5.0
         version: 0.5.0
+      '@forge-ecs/movement':
+        specifier: 0.1.0
+        version: 0.1.0(@forge-ecs/core@0.5.0)
       '@forge-ecs/spatial':
         specifier: 0.1.0
         version: 0.1.0(@forge-ecs/core@0.5.0)
@@ -282,6 +285,12 @@ packages:
   '@forge-ecs/core@0.5.0':
     resolution: {integrity: sha512-oVcORrh9mko1c1F83MMwFNrFBFgVR/J+FMgYkzalZpUZorxNgb7FhYk3x8uRVOg5+DBQHv8jvZ0kMLfX45ZbMw==}
     engines: {node: '>=22'}
+
+  '@forge-ecs/movement@0.1.0':
+    resolution: {integrity: sha512-+DMylwdsvYHZU8iQFLbO4L2BpEMEusY8fNETjNmTWCMvhL20ZOAgAMyKxyz5KO7qKjDpvuJPviDjaoeIpQw1YQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@forge-ecs/core': ^0.5.0
 
   '@forge-ecs/spatial@0.1.0':
     resolution: {integrity: sha512-0Qj8cHTBVUBB5o6Ggm/th7L/AZCCsN1+bNxGXJh/de7iUbv7qXULxNit/W/o5cwimX4afSCCjSVKQ+hQzAVAbw==}
@@ -1311,6 +1320,10 @@ snapshots:
       levn: 0.4.1
 
   '@forge-ecs/core@0.5.0': {}
+
+  '@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.0)':
+    dependencies:
+      '@forge-ecs/core': 0.5.0
 
   '@forge-ecs/spatial@0.1.0(@forge-ecs/core@0.5.0)':
     dependencies:

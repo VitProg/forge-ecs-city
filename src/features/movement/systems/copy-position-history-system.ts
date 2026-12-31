@@ -1,5 +1,5 @@
 import { all, type World } from '@forge-ecs/core';
-import { Position, PreviousPosition } from '../components/position';
+import { Position, PreviousPosition } from '@forge-ecs/movement';
 
 /** Captures numeric positions before any actor moves this tick. */
 export function copyPositionHistorySystem(_dt: number, ecs: World): void {

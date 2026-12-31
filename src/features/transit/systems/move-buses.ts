@@ -3,7 +3,7 @@ import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { SimulationContext } from '../../contracts/context';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position } from '../../movement/components/position';
+import { Position } from '@forge-ecs/movement';
 import { BusData } from '../components/bus-data';
 
 const BUS_HALF_LENGTH = 1.1;

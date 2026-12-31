@@ -173,3 +173,7 @@ createFixedCityMapGenerator действительно останавливае�
 
 Динамические сущности, house/tree/office volumes, shelter-модели и фонари проходят через ECS; stop view использует existing platform-node entity, создание ограничено 32 views за кадр, а office windows остаются в renderer-owned batch.
 Layout и ECS spawn разделены на staged-фазы; roads и props остаются renderer-owned, shared packages не подключены и не опубликованы.
+
+## Подключение опубликованного movement
+
+Movement 0.1.0 опубликован в npm и установлен в City через registry. Все импорты Position/PreviousPosition используют общий пакет, локальные определения удалены. Существующий порядок history system сохранён. Registry lockfile не содержит file/link-зависимостей; проверка типов и адресная проверка детерминированности прошли. Spatial 0.2.0 также опубликован, но City пока остаётся на 0.1.0 до отдельного шага интеграции.

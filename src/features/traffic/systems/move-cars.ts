@@ -3,7 +3,7 @@ import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contrac
 import type { CarRoutePlan, SimulationContext } from '../../contracts/context';
 import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../../../simulation/traffic-policy';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position } from '../../movement/components/position';
+import { Position } from '@forge-ecs/movement';
 import { CarData } from '../components/car-data';
 
 const CAR_HALF_LENGTH = 0.8;

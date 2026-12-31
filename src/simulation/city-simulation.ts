@@ -16,7 +16,7 @@ import {
 import { createSimulationLifecycleFeature } from '../features/simulation/simulation-lifecycle-feature';
 import type { CarRoutePlan, SimulationContext } from '../features/contracts/context';
 import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/travel-utility-domain';
-import { Position, PreviousPosition } from '../features/movement/components/position';
+import { Position, PreviousPosition } from '@forge-ecs/movement';
 import { NodeData } from '../features/city-map/components/node-data';
 import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
 import { CityStopVisual } from '../features/city-map/components/city-stop-visual';

@@ -4,7 +4,7 @@ import { BusData } from '../transit/components/bus-data';
 import { ResidentData } from '../pedestrians/components/resident-data';
 import { ResidentTag } from '../pedestrians/tags/resident-tag';
 import { CarData } from '../traffic/components/car-data';
-import { Position, PreviousPosition } from '../movement/components/position';
+import { Position, PreviousPosition } from '@forge-ecs/movement';
 import { pedestrianBodyScale, pedestrianClothingColor } from '../../render/pedestrian-layout';
 import { carPaintColor } from '../../render/vehicle-layout';
 import { pedestrianRadius } from '../../simulation/pedestrian-crowd';
