@@ -3,6 +3,7 @@ import { createCitySimulation, createCitySimulationGenerator } from './city-simu
 import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
 import { createFixedCityMap } from './city-map';
+import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 
 describe('city simulation', () => {
   it('cancels a staged replacement without disposing the active runtime', () => {
@@ -449,8 +450,13 @@ describe('city simulation', () => {
     ).toBe(true);
     expect(frame.stats.waitingResidents).toBe(countForStage('waiting'));
     expect(frame.stats.onboardResidents).toBe(countForStage('riding'));
+    const staticVisualCount = createCityStaticVisualLayout(simulation.map).length;
     expect(frame.stats.ecsEntities).toBe(
-      simulation.map.nodes.length + frame.stats.residents + frame.stats.buses + frame.stats.cars,
+      simulation.map.nodes.length +
+        staticVisualCount +
+        frame.stats.residents +
+        frame.stats.buses +
+        frame.stats.cars,
     );
     simulation.dispose();
   });
