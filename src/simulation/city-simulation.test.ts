@@ -307,6 +307,9 @@ describe('city simulation', () => {
     expect(initialFrame.selectedDebug?.status).toBe(selectedBusRecord?.state);
     expect(initialFrame.selectedDebug?.targetId).toBe(selectedBusRecord?.targetId);
     expect(initialFrame.selectedDebug?.reason).toBe(selectedBusRecord?.waitReason);
+    expect(initialFrame.selectedDebug?.previous).toEqual(selectedBusRecord?.previous);
+    expect(initialFrame.selectedDebug?.current).toEqual(selectedBusRecord?.current);
+    expect(initialFrame.selectedDebug?.visible).toBe(true);
     expect(initialFrame.selectedDebug?.remainingPoints[0]?.y).toBeCloseTo(
       firstStop.position.y - 0.56,
       2,

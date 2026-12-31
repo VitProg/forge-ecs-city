@@ -2136,10 +2136,17 @@ function createSelectedDebug(
   let targetId: string | undefined;
   let reason: VehicleWaitReason | undefined;
   let status: string;
+  let previousPose: RenderPose;
+  let currentPose: RenderPose;
+  let visible = true;
 
   if (selected.kind === 'resident') {
     const resident = entity.read(ResidentData);
     status = resident.stage;
+    visible = resident.stage !== 'inside-building';
+    const previousPosition = entity.read(PreviousPosition);
+    previousPose = toPose(previousPosition.x, previousPosition.y, resident.previousRotationY);
+    currentPose = toPose(position.x, position.y, resident.rotationY);
     targetId = resident.crosswalkId || resident.targetNodeId;
 
     if (resident.stage !== 'riding' && resident.targetNodeId) {
@@ -2156,6 +2163,11 @@ function createSelectedDebug(
     }
   } else if (selected.kind === 'bus') {
     const bus = entity.read(BusData);
+    const previousPosition = entity.read(PreviousPosition);
+    const previousRotation = entity.read(PreviousRotation);
+    const rotation = entity.read(Rotation);
+    previousPose = toPose(previousPosition.x, previousPosition.y, -previousRotation.angle);
+    currentPose = toPose(position.x, position.y, -rotation.angle);
     status = bus.yielding ? 'yielding' : bus.atStop ? 'at-stop' : 'driving';
     const route = getCachedBusRoutePoints(context, map, bus.routeIndex);
     remainingPoints = getRemainingPolylinePoints(
@@ -2167,6 +2179,11 @@ function createSelectedDebug(
     reason = bus.waitReason;
   } else {
     const car = entity.read(CarData);
+    const previousPosition = entity.read(PreviousPosition);
+    const previousRotation = entity.read(PreviousRotation);
+    const rotation = entity.read(Rotation);
+    previousPose = toPose(previousPosition.x, previousPosition.y, -previousRotation.angle);
+    currentPose = toPose(position.x, position.y, -rotation.angle);
     status = car.yielding ? 'yielding' : car.stopped ? 'stopped' : 'driving';
     const progress = readCityCarPathProgress(context, map, entity, car);
     remainingPoints = createCarGoalRoutePoints(
@@ -2186,6 +2203,9 @@ function createSelectedDebug(
   return {
     id: selected.id,
     kind: selected.kind,
+    previous: previousPose,
+    current: currentPose,
+    visible,
     status,
     targetId,
     reason,

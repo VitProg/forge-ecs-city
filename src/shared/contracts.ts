@@ -191,7 +191,10 @@ export interface CrosswalkStateRecord {
 /** Bounded debug route information for the currently selected entity. */
 export interface SelectedDebugRecord {
   readonly id: number;
-  readonly kind: RenderEntityKind;
+  readonly kind: Exclude<RenderEntityKind, 'stop'>;
+  readonly previous: RenderPose;
+  readonly current: RenderPose;
+  readonly visible: boolean;
   readonly status: string;
   readonly targetId?: string;
   readonly reason?: VehicleWaitReason;

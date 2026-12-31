@@ -30,6 +30,7 @@ import type {
   CityRenderFrame,
   RenderEntityKind,
   RenderEntityRecord,
+  RenderPose,
 } from '../shared/contracts';
 
 const SELECTION_COLOR = 0x7bc7ad;
@@ -191,13 +192,11 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   };
 
   const updateSelectionMarker = (
-    entity: RenderEntityRecord,
-    pose: RenderEntityRecord['current'],
+    kind: Exclude<RenderEntityKind, 'stop'>,
+    pose: RenderPose,
   ): void => {
-    const length =
-      entity.kind === 'bus' ? 2.2 : entity.kind === 'car' ? 1.65 * vehicleScale('car') : 0.55;
-    const width =
-      entity.kind === 'bus' ? 0.98 : entity.kind === 'car' ? 0.82 * vehicleScale('car') : 0.45;
+    const length = kind === 'bus' ? 2.2 : kind === 'car' ? 1.65 * vehicleScale('car') : 0.55;
+    const width = kind === 'bus' ? 0.98 : kind === 'car' ? 0.82 * vehicleScale('car') : 0.45;
     const halfLength = length / 2;
     const halfWidth = width / 2;
     const localParts = [
@@ -220,24 +219,15 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     }
   };
 
-  const updateEntities = (
-    frame: CityRenderFrame,
-    selection?: { readonly kind: RenderEntityKind; readonly id: number },
-  ): void => {
+  const updateSelection = (frame: CityRenderFrame): void => {
     for (const mesh of selectionMeshes) {
       mesh.visible = false;
     }
-    for (const entity of frame.entities) {
-      if (entity.visible === false) {
-        continue;
-      }
-      const pose = interpolate(entity, frame.alpha);
-      const isSelected =
-        entity.selected || (selection?.kind === entity.kind && selection.id === entity.id);
-      if (isSelected) {
-        updateSelectionMarker(entity, pose);
-      }
+    const debug = frame.selectedDebug;
+    if (!debug || !debug.visible) {
+      return;
     }
+    updateSelectionMarker(debug.kind, interpolate(debug, frame.alpha));
   };
 
   const updateCamera = (): void => {
@@ -532,7 +522,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       if (currentView === 'overview' && mapChanged) {
         fitCity();
       }
-      updateEntities(frame, selection);
+      updateSelection(frame);
       updateSelectedPath(frame);
       updateCamera();
       try {
@@ -614,10 +604,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 
   function updateSelectedPath(frame: CityRenderFrame): void {
     const debug = frame.selectedDebug;
-    const selected = debug
-      ? frame.entities.find((entity) => entity.kind === debug.kind && entity.id === debug.id)
-      : undefined;
-    const points = selected?.visible === false ? [] : (debug?.remainingPoints ?? []);
+    const points = debug?.visible === false ? [] : (debug?.remainingPoints ?? []);
     ensureSelectedPathCapacity(points.length);
     const ribbonWidth = 0.09;
     const joinDiameter = ribbonWidth * 1.15;
@@ -654,7 +641,15 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 }
 
 /** Interpolates an entity pose between simulation ticks. */
-function interpolate(entity: RenderEntityRecord, alpha: number): RenderEntityRecord['current'] {
+function interpolate(
+  entity:
+    | Pick<RenderEntityRecord, 'previous' | 'current'>
+    | {
+        readonly previous: RenderPose;
+        readonly current: RenderPose;
+      },
+  alpha: number,
+): RenderPose {
   return {
     x: entity.previous.x + (entity.current.x - entity.previous.x) * alpha,
     z: entity.previous.z + (entity.current.z - entity.previous.z) * alpha,
