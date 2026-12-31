@@ -180,6 +180,9 @@ export function createCityPresentationFeature(
       pixiFeature.registerTypes?.(world);
       world.types.component(CityPresentationView);
     },
+    registerServices(world) {
+      pixiFeature.registerServices?.(world);
+    },
     registerSystems(world) {
       staticReadiness = {
         generationId: options.generationId,

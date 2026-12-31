@@ -1,6 +1,8 @@
 import { Container3D } from '@pixi/3d';
 import { all, type Entity, type World } from '@forge-ecs/core';
 import { Pixi3DSelectionClearRequest, Pixi3DSelectionRequest } from '@forge-ecs/pixi-3d';
+import { discoverPixiProviders } from '@forge-ecs/devtools-pixi';
+import { Pixi3DRenderContexts } from '@forge-ecs/pixi-3d';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -47,6 +49,10 @@ describe('City presentation readiness', () => {
       simulation.readFrame();
       passes += 1;
     }
+
+    const renderContexts = world?.tryGetResource(Pixi3DRenderContexts);
+    expect(renderContexts?.some((context) => context.active)).toBe(true);
+    expect(discoverPixiProviders(world!, 'city-readiness-test')).toHaveLength(1);
 
     let target: Entity | undefined;
     world?.query(all(CityPresentationView)).forEachEntityComponents((entity, view) => {
