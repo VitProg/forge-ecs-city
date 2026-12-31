@@ -1,6 +1,6 @@
 # ECS/Pixi — ход реализации
 
-Дата: 2026-12-30. Ветка обеих репозиториев: codex/ecs-pixi-refactor.
+Дата: 2026-12-31. Ветка обеих репозиториев: codex/ecs-pixi-refactor.
 
 [Задачи](ECS_PIXI_TASKS.ru.md) · [Архитектура](ECS_PIXI_PLAN.ru.md)
 
@@ -195,15 +195,21 @@ B6 windows: дома и office volumes теперь включают прежн�
 
 Файлы B6 windows: `src/render/prefabs/building-windows.ts`, `src/render/prefabs/building-windows.test.ts`, `src/render/prefabs/house.ts`, `src/render/prefabs/office.ts`, `src/render/createCityRenderer.ts`, `docs/ECS_PIXI_PROGRESS.ru.md`.
 
+B6 park slice: каждый видимый park block теперь получает одну ECS visual entity в центре квартала. Её локальный prefab владеет газоном, внутренними дорожками и парами mesh скамеек. Размеры и layout берутся из прежнего `createParkLayout`, отдельные tree entities сохранены. Renderer больше не создаёт дублирующие lawn/path/bench meshes; entrance/access paths и entrance markers оставлены. Park roots входят в существующий лимит 32 static/stop roots за render pass. Targeted layout test прошёл 1/1, Prettier и `git diff --check` прошли. Общий typecheck ждёт завершения установки B7.
+
+B7 source slice: City dynamic actor presentation использует общий Pixi 3D bridge, а park prefab подключён к той же City presentation feature. Публичный model root жизненный цикл остаётся привязан к ECS entity. Пользователь разрешил exact `minimumReleaseAge` exception для `@forge-ecs/pixi-3d@0.1.0`; Corepack pnpm install/frozen-lock и общий typecheck выполняются отдельно, результат ещё не зафиксирован. Не считать B7 проверенным до их завершения.
+
+Файлы B6 park: `src/features/city-map/components/park-visual.ts`, `src/features/city-map/park-visual-layout.ts`, `src/features/city-map/park-visual-layout.test.ts`, `src/features/city-map/city-map-feature.ts`, `src/render/prefabs/park.ts`, `src/render/prefabs/index.ts`, `src/simulation/city-simulation.ts`, `src/features/presentation/city-presentation-feature.ts`, `src/features/presentation/components/city-presentation-view.ts`, `src/render/createCityRenderer.ts`, `docs/ECS_PIXI_PROGRESS.ru.md`.
+
 ## Аудит остатка City после B3/B4/B5 и DevTools
 
 Закрыто: общий path executor обслуживает автомобили и автобусы; локальный пешеходный hash заменён общим crowd/spatial; City DevTools подключён к живому миру с reset/dispose lifecycle и opt-in capture. Core, movement, path-following, spatial, crowd и DevTools используются как npm dependencies. B6 частично завершён per-edge surface slice; B7–B9 и финальная актуализация D1–D6 остаются открытыми.
 
-Статические данные частично уже в ECS: `CityStaticVisual` описывает дома, офисные объёмы (включая окна), деревья и фонари, `CityStopVisual` привязан к сущности узла остановки, а `CityRoadSurfaceVisual` описывает asphalt и две sidewalk поверхности на каждом уникальном road edge. `src/features/presentation/city-presentation-feature.ts` создаёт для них локальные prefab roots и синхронизирует позы. В `src/render/createCityRenderer.ts` остаются ground, center lines, внешние sidewalk corners и junction surfaces, crosswalk stripes, входные/внутриквартальные дорожки и park paths/benches/entrance markers. Эти оставшиеся элементы не представлены отдельными ECS visual entities.
+Статические данные частично уже в ECS: `CityStaticVisual` описывает дома, офисные объёмы (включая окна), деревья и фонари, `CityStopVisual` привязан к сущности узла остановки, `CityRoadSurfaceVisual` описывает asphalt и обе sidewalk полосы на уникальных road edges, а `CityParkVisual` владеет одним prefab root на парк. В `src/render/createCityRenderer.ts` остаются ground, center lines, внешние sidewalk corners и junction surfaces, crosswalk stripes, входные/внутриквартальные дорожки и park entrance markers. Эти элементы всё ещё renderer-owned.
 
-Общий `@forge-ecs/pixi-3d` в `package.json` не подключён. Текущая 3D-синхронизация живёт в `createCityPresentationFeature` и использует собственные `CityPresentationView`/prefab cleanup; B7 остаётся открытым. Кадровая копия также остаётся: `CitySimulation.readFrame()` обходит ECS и строит `RenderEntityRecord[]` на новый tick, `src/main.ts` передаёт `CityRenderFrame` в renderer и UI. Cache переиспользуется только между чтениями одного tick и selection; B8 ещё должен перевести inspector, metrics и picking на ECS-read модели и убрать лишние maps/frame copies.
+Общий `@forge-ecs/pixi-3d` подключён в незавершённых B7 source/manifest edits; registry lockfile и typecheck ожидаются. Кадровая копия остаётся: `CitySimulation.readFrame()` собирает динамические `RenderEntityRecord[]` для renderer и selected debug, а `src/main.ts` передаёт `CityRenderFrame` в renderer и UI. Cache переиспользует snapshot на том же tick/selection, но не убирает per-tick record copies. B8 остаётся открытым.
 
-Следующий малый результат B6 — перенести оставшиеся surface geometry, markings, junction details, park paths/benches/markers и office window batch в ECS-aware presentation. Уже выполнен только per-edge asphalt + left/right sidewalk срез. Общий Pixi3D bridge остаётся для B7; затем B8 snapshots/inspector и B9 декомпозиция. A5/D1–D6 остаются release/documentation work.
+Следующий малый результат после B7 проверки — B8 readFrame slice: перенести сбор `selectedDebug` с поиска по уже созданному `RenderEntityRecord[]` на выбранную ECS entity, сохранив frame shape, renderer interpolation/picking и UI поведение. Это отдельный bounded change в `CitySimulation.readFrame`/`createSelectedDebug` с targeted selected-debug regression; оно не требует менять карту или временной порядок систем. После этого отдельно выбрать один renderer-owned static group для time-sliced ECS migration, не объединяя её readiness/timing с readFrame работой. B9 и A5/D1–D6 остаются открытыми.
 
 ## Подключение опубликованного movement
 

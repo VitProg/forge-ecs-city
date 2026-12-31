@@ -203,6 +203,9 @@ importers:
       '@forge-ecs/path-following':
         specifier: 0.1.1
         version: 0.1.1(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))
+      '@forge-ecs/pixi-3d':
+        specifier: 0.1.0
+        version: 0.1.0(@forge-ecs/core@0.5.2)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
       '@forge-ecs/spatial':
         specifier: 0.2.0
         version: 0.2.0(@forge-ecs/core@0.5.2)
@@ -321,6 +324,14 @@ packages:
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
       '@forge-ecs/movement': ^0.1.0
+
+  '@forge-ecs/pixi-3d@0.1.0':
+    resolution: {integrity: sha512-kOEsVVmpNrEt8op7DKO8bqYqjY2AxNsu4mjt1ma8Kws3VbGjoqh0Lh2QsGqO1PeQTyuJvCidRANRCO2FfnE1mg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@forge-ecs/core': ^0.5.0
+      '@pixi/3d': ^0.2.1
+      pixi.js: ^8.24.0
 
   '@forge-ecs/spatial@0.2.0':
     resolution: {integrity: sha512-B9/ZBF6Edroa69N/B2g7AOLc2kZBRa7I9R/bI7vbKjgpBjqRUyYdiXif+C5ij6oO44YhSQ6MqyuiSzycNyDqhg==}
@@ -1360,6 +1371,12 @@ snapshots:
     dependencies:
       '@forge-ecs/core': 0.5.2
       '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.2)
+
+  '@forge-ecs/pixi-3d@0.1.0(@forge-ecs/core@0.5.2)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)':
+    dependencies:
+      '@forge-ecs/core': 0.5.2
+      '@pixi/3d': 0.2.1(pixi.js@8.24.0)
+      pixi.js: 8.24.0
 
   '@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.2)':
     dependencies:

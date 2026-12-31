@@ -20,7 +20,6 @@ import {
 } from './road-markings';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
 import { outerSidewalkCornerSegments, roadJunctions, uniqueRoadSegments } from './road-layout';
-import { createParkLayout } from './park-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
@@ -51,7 +50,6 @@ const PALETTE = {
   line: 0x7bc7ad,
   plant: 0x647f5b,
   plantLight: 0x84976a,
-  soil: 0x7d9168,
   lamp: 0xf3d798,
   headlight: 0xfff0c1,
 };
@@ -258,22 +256,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     };
   };
 
-  const addLocalBox = (
-    key: string,
-    color: number,
-    centerX: number,
-    centerZ: number,
-    localX: number,
-    y: number,
-    localZ: number,
-    scale: { x: number; y: number; z: number },
-    rotationY: number,
-    castsShadow = false,
-  ): Mesh3D => {
-    const position = localToWorld(centerX, centerZ, localX, localZ, rotationY);
-    return addBox(key, color, { x: position.x, y, z: position.z }, scale, rotationY, castsShadow);
-  };
-
   const renderMap = (map: CityMap): void => {
     if (cityMap === map) {
       return;
@@ -356,64 +338,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const entrances = entranceIds
         .map((entranceId) => nodeById.get(entranceId))
         .filter((node) => node !== undefined);
-      if (block.kind === 'park') {
-        const park = createParkLayout(block.footprint.width, block.footprint.depth);
-        addLocalBox(
-          `park-lawn-${block.id}`,
-          PALETTE.soil,
-          block.center.x,
-          block.center.y,
-          0,
-          0.08,
-          0,
-          {
-            x: block.footprint.width - park.lawnInset * 2,
-            y: 0.12,
-            z: block.footprint.depth - park.lawnInset * 2,
-          },
-          block.rotationY,
-        );
-        for (const [pathIndex, path] of park.paths.entries()) {
-          addLocalBox(
-            `park-path-${block.id}-${pathIndex}`,
-            PALETTE.sidewalk,
-            block.center.x,
-            block.center.y,
-            path.centerX,
-            0.17,
-            path.centerZ,
-            { x: path.width, y: 0.08, z: path.depth },
-            block.rotationY,
-          );
-        }
-        for (const [benchIndex, bench] of park.benches.entries()) {
-          const position = localToWorld(
-            block.center.x,
-            block.center.y,
-            bench.x,
-            bench.z,
-            block.rotationY,
-          );
-          const rotationY = block.rotationY + bench.rotationY;
-          const backPosition = localToWorld(position.x, position.z, 0, -0.17, rotationY);
-          addBox(
-            `park-bench-seat-${block.id}-${benchIndex}`,
-            PALETTE.cream,
-            { x: position.x, y: 0.58, z: position.z },
-            { x: 1.05, y: 0.14, z: 0.32 },
-            rotationY,
-            true,
-          );
-          addBox(
-            `park-bench-back-${block.id}-${benchIndex}`,
-            PALETTE.coral,
-            { x: backPosition.x, y: 0.83, z: backPosition.z },
-            { x: 1.05, y: 0.42, z: 0.12 },
-            rotationY,
-            true,
-          );
-        }
-      }
       for (const entrance of entrances) {
         const accessEdge = map.edges.find(
           (edge) => edge.mode === 'walk' && (edge.from === entrance.id || edge.to === entrance.id),

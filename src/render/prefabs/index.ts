@@ -14,6 +14,8 @@ export { createStreetlightPrefab } from './streetlight';
 export type { StreetlightPrefabParts } from './streetlight';
 export { createRoadSurfacePrefab } from './road-surfaces';
 export type { RoadSurfacePrefab, RoadSurfacePrefabParts } from './road-surfaces';
+export { createParkPrefab } from './park';
+export type { ParkPrefab, ParkPrefabParts } from './park';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

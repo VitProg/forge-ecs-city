@@ -3,6 +3,7 @@ import type {
   CityPrefab,
   HousePrefabParts,
   OfficePrefabParts,
+  ParkPrefabParts,
   ResidentPrefabParts,
   RoadSurfacePrefab,
   ShelterPrefabParts,
@@ -13,7 +14,7 @@ import type {
 
 /** Dynamic and static City visual kinds stored in direct ECS-owned views. */
 export type CityPresentationKind =
-  'resident' | 'car' | 'bus' | 'house' | 'office' | 'tree' | 'stop' | 'streetlight';
+  'resident' | 'car' | 'bus' | 'house' | 'office' | 'tree' | 'park' | 'stop' | 'streetlight';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
 
 /** Typed model instance owned by one City actor entity. */
@@ -23,6 +24,7 @@ export type CityPresentationModel =
   | { readonly kind: 'house'; readonly prefab: CityPrefab<HousePrefabParts> }
   | { readonly kind: 'office'; readonly prefab: CityPrefab<OfficePrefabParts> }
   | { readonly kind: 'tree'; readonly prefab: CityPrefab<TreePrefabParts> }
+  | { readonly kind: 'park'; readonly prefab: CityPrefab<ParkPrefabParts> }
   | { readonly kind: 'stop'; readonly prefab: CityPrefab<ShelterPrefabParts> }
   | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
   | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };
@@ -31,17 +33,21 @@ export type CityPresentationModel =
 export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
   appliedBodyColor: number | undefined;
+  bridgeOwned: boolean;
 }
 
 /** Releases an entity-owned model without touching renderer-shared geometry or materials. */
 export const CityPresentationView = component<CityPresentationViewData>(
-  () => ({ model: undefined, appliedBodyColor: undefined }),
+  () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false }),
   {
     name: 'CityPresentationView',
-    clone: () => ({ model: undefined, appliedBodyColor: undefined }),
+    clone: () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false }),
     onDelete(view) {
-      view.model?.prefab.dispose();
+      if (!view.bridgeOwned) {
+        view.model?.prefab.dispose();
+      }
       view.model = undefined;
+      view.bridgeOwned = false;
     },
   },
 );

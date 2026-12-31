@@ -22,8 +22,10 @@ import { NodeData } from '../features/city-map/components/node-data';
 import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
 import { CityStopVisual } from '../features/city-map/components/city-stop-visual';
 import { CityRoadSurfaceVisual } from '../features/city-map/components/road-surface-visual';
+import { CityParkVisual } from '../features/city-map/components/park-visual';
 import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 import { createCityRoadSurfaceLayout } from '../features/city-map/road-surface-layout';
+import { createCityParkVisualLayout } from '../features/city-map/park-visual-layout';
 import { ResidentData } from '../features/pedestrians/components/resident-data';
 import { TravelUtility } from '../features/pedestrians/components/travel-utility';
 import { ResidentTag } from '../features/pedestrians/tags/resident-tag';
@@ -403,6 +405,15 @@ export function* createCitySimulationGenerator(
           .set(Position, { x: descriptor.position.x, y: descriptor.position.y })
           .set(CityRoadSurfaceVisual, descriptor.visual);
         yield* recordBuildOperation(progress, 'road-surface-entities');
+      }
+
+      for (const descriptor of createCityParkVisualLayout(map)) {
+        ecs
+          .newEntity()
+          .set(Position, { x: descriptor.position.x, y: descriptor.position.y })
+          .set(Rotation, { angle: -descriptor.rotationY })
+          .set(CityParkVisual, descriptor.visual);
+        yield* recordBuildOperation(progress, 'park-visual-entities');
       }
 
       for (const stop of map.stops) {
