@@ -1,6 +1,6 @@
 import { createWorld } from '@forge-ecs/core';
 import { describe, expect, it } from 'vitest';
-import { createFixedCityMap, createFixedCityMapGenerator } from '../../simulation/city-map';
+import { createFixedCityMap, createFixedCityMapGenerator } from '../city-map/setup/fixed-city-map';
 import {
   createCityMapGenerationFeature,
   getCityMapGenerationContext,

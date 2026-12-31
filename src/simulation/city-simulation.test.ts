@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { World } from '@forge-ecs/core';
 import { createCitySimulation, createCitySimulationGenerator } from './city-simulation';
-import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
-import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
-import { createFixedCityMap } from './city-map';
+import { vehicleOverlapsCrosswalk } from '../features/traffic/utils/crosswalk-geometry';
+import {
+  junctionPathsConflict,
+  type JunctionIntent,
+} from '../features/traffic/policies/traffic-policy';
+import { createFixedCityMap } from '../features/city-map/setup/fixed-city-map';
 import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 import { createCityRoadSurfaceLayout } from '../features/city-map/road-surface-layout';
 import { createCityParkVisualLayout } from '../features/city-map/park-visual-layout';

@@ -3,7 +3,7 @@ import { Position, PreviousPosition, PreviousRotation, Rotation } from '@forge-e
 import { PathFollowing } from '@forge-ecs/path-following';
 import { NodeData } from '../../features/city-map/components/node-data';
 import { ResidentData } from '../../features/pedestrians/components/resident-data';
-import { pedestrianRadius } from '../pedestrian-crowd';
+import { pedestrianRadius } from '../../features/pedestrians/utils/pedestrian-crowd';
 import { BusData } from '../../features/transit/components/bus-data';
 import { WaitingAt, OnBus } from '../../features/transit/relations/passenger-relations';
 import { CarData } from '../../features/traffic/components/car-data';

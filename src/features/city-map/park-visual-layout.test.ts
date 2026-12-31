@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from './setup/fixed-city-map';
 import { createCityParkVisualLayout } from './park-visual-layout';
 
 describe('City park visual layout', () => {

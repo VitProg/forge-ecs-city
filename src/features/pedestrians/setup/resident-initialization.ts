@@ -1,5 +1,9 @@
-import type { CityMap, MapEdge, MapNode, Point2 } from '../shared/contracts';
-import { pedestrianRadius, pedestrianSeparation, queueSlotPosition } from './pedestrian-crowd';
+import type { CityMap, MapEdge, MapNode, Point2 } from '../../../shared/contracts';
+import {
+  pedestrianRadius,
+  pedestrianSeparation,
+  queueSlotPosition,
+} from '../utils/pedestrian-crowd';
 
 export type InitialResidentStage = 'walking' | 'waiting' | 'riding' | 'inside-building';
 

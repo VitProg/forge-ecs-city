@@ -1,7 +1,7 @@
 import { createFeature, createSystem, resource } from '@forge-ecs/core';
 import type { World } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
-import { createFixedCityMapGenerator } from '../../simulation/city-map';
+import { createFixedCityMapGenerator } from '../city-map/setup/fixed-city-map';
 import { createGenerationTaskController } from './generation-task-controller';
 
 /** Input parameters for one restartable map generation request. */

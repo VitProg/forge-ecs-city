@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from './city-map';
+import { createFixedCityMap } from '../../city-map/setup/fixed-city-map';
 import { createInitialResidentPlacements } from './resident-initialization';
 
 describe('initial resident placement', () => {

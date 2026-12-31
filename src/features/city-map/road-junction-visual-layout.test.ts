@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from './setup/fixed-city-map';
 import { outerSidewalkCornerSegments, roadJunctions } from '../../render/road-layout';
 import { createCityRoadJunctionVisualLayout } from './road-junction-visual-layout';
 

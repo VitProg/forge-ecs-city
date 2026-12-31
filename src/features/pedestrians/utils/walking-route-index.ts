@@ -1,4 +1,4 @@
-import type { CityMap } from '../shared/contracts';
+import type { CityMap } from '../../../shared/contracts';
 
 interface WalkingRouteIndex {
   distance(fromId: string, toId: string): number;

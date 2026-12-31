@@ -9,7 +9,7 @@ import {
   junctionPathsConflict,
   type CardinalDirection,
   type JunctionIntent,
-} from '../../../simulation/traffic-policy';
+} from '../policies/traffic-policy';
 
 type RoadEdge = CityMap['edges'][number];
 type Crosswalk = CityMap['crosswalks'][number];

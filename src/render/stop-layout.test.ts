@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from '../simulation/city-map';
+import { createFixedCityMap } from '../features/city-map/setup/fixed-city-map';
 import { stopShelterClearance, STOP_SHELTER_LAYOUT } from './stop-layout';
 
 describe('bus stop shelter layout', () => {

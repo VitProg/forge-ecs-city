@@ -4,10 +4,10 @@ import type { SpatialIndex } from '@forge-ecs/spatial';
 import type { CrowdResolver } from '@forge-ecs/crowd';
 import type { CityMap, Point2, RenderEntityKind, VehicleWaitReason } from '../../shared/contracts';
 import type { RuntimeConfig } from '../../app/config';
-import type { PedestrianQueueSlots } from '../../simulation/pedestrian-crowd';
-import type { WaitWatchdog } from '../../simulation/wait-watchdog';
-import type { createWalkingRouteIndex } from '../../simulation/walking-route-index';
-import type { PreparedTrafficPath } from '../../simulation/traffic-policy';
+import type { PedestrianQueueSlots } from '../pedestrians/utils/pedestrian-crowd';
+import type { WaitWatchdog } from '../simulation/wait-watchdog';
+import type { createWalkingRouteIndex } from '../pedestrians/utils/walking-route-index';
+import type { PreparedTrafficPath } from '../traffic/policies/traffic-policy';
 import type { TravelChoiceChannelType } from '../pedestrians/travel-utility-domain';
 import type { ResidentData } from '../pedestrians/components/resident-data';
 

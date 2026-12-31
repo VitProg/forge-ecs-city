@@ -1,4 +1,4 @@
-import type { Point2 } from '../shared/contracts';
+import type { Point2 } from '../../../shared/contracts';
 
 const FOLLOWING_GAP = 0.08;
 const CROWD_DENSITY = 1.5;

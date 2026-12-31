@@ -1,30 +1,23 @@
 import { createFeature, createSystem } from '@forge-ecs/core';
-import type { SystemDefinition, World } from '@forge-ecs/core';
+import type { SystemDefinition } from '@forge-ecs/core';
 import { PathArrivalEvent, PathFollowing, PathMovementTag } from '@forge-ecs/path-following';
 import { FreeMovementTag } from '@forge-ecs/movement';
 import type { CityMap } from '../../shared/contracts';
 import type { SimulationContext } from '../contracts/context';
 import { CarData } from './components/car-data';
+import { moveCars, type CarMovementPolicy } from './systems/move-cars';
+import { refreshCrossingOccupancy } from './systems/refresh-crossing-occupancy';
+import { resolveJunctionTraffic, type JunctionTrafficPolicy } from './systems/resolve-junction-traffic';
 
-/** Dependencies for traffic coordination and vehicle movement systems. */
+/** Configuration for traffic system registration and domain policies. */
 export interface TrafficFeatureOptions {
   readonly map: CityMap;
   readonly getContext: () => SimulationContext;
-  readonly refreshCrossingOccupancy: (context: SimulationContext) => void;
-  readonly resolveJunctionTraffic: (
-    context: SimulationContext,
-    map: CityMap,
-  ) => Map<string, 'yield' | 'enter' | 'inside'>;
-  readonly moveCars: (
-    context: SimulationContext,
-    world: World,
-    map: CityMap,
-    dt: number,
-    decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
-  ) => void;
+  readonly junctionPolicy: JunctionTrafficPolicy;
+  readonly carMovementPolicy: CarMovementPolicy;
 }
 
-/** Registers traffic types, rotation history, coordination, and car movement. */
+/** Registers traffic coordination and direct ECS car systems. */
 export function createTrafficFeature(options: TrafficFeatureOptions) {
   return createFeature({
     registerTypes(ecs): void {
@@ -37,45 +30,42 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
     },
     registerSystems(ecs): void {
       ecs.systems.addUpdate(
-        createSystem<
-          { getContext: () => SimulationContext },
-          SystemDefinition<{ getContext: () => SimulationContext }>
-        >({
+        createSystem<{ getContext: () => SimulationContext }, SystemDefinition<{ getContext: () => SimulationContext }>>({
           createContext() {
             return { getContext: options.getContext };
           },
           update({ getContext }): void {
-            options.refreshCrossingOccupancy(getContext());
+            refreshCrossingOccupancy(getContext());
           },
         }),
         40,
       );
       ecs.systems.addUpdate(
         createSystem<
-          { getContext: () => SimulationContext; map: CityMap },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
+          { getContext: () => SimulationContext; map: CityMap; policy: JunctionTrafficPolicy },
+          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: JunctionTrafficPolicy }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map };
+            return { getContext: options.getContext, map: options.map, policy: options.junctionPolicy };
           },
-          update(dependencies): void {
-            const context = dependencies.getContext();
-            context.junctionDecisions = options.resolveJunctionTraffic(context, dependencies.map);
+          update({ getContext, map, policy }): void {
+            const context = getContext();
+            context.junctionDecisions = resolveJunctionTraffic(context, map, policy);
           },
         }),
         50,
       );
       ecs.systems.addUpdate(
         createSystem<
-          { getContext: () => SimulationContext; map: CityMap },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
+          { getContext: () => SimulationContext; map: CityMap; policy: CarMovementPolicy },
+          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: CarMovementPolicy }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map };
+            return { getContext: options.getContext, map: options.map, policy: options.carMovementPolicy };
           },
-          update(dependencies, dt, world): void {
-            const context = dependencies.getContext();
-            options.moveCars(context, world, dependencies.map, dt, context.junctionDecisions);
+          update({ getContext, map, policy }, dt, world): void {
+            const context = getContext();
+            moveCars(context, world, map, dt, context.junctionDecisions, policy);
           },
         }),
         80,

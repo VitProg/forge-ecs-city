@@ -1,6 +1,6 @@
 import type { CityMap, Point2 } from '../../../shared/contracts';
 import type { SimulationContext } from '../../contracts/context';
-import type { CardinalDirection } from '../../../simulation/traffic-policy';
+import type { CardinalDirection } from '../../traffic/policies/traffic-policy';
 
 export interface BusJunctionApproach {
   readonly nodeId: string;

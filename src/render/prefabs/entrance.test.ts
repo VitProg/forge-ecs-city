@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createCityEntranceVisualLayout } from '../../features/city-map/entrance-visual-layout';
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from '../../features/city-map/setup/fixed-city-map';
 import { createEntrancePrefab } from './entrance';
 import { createCityModelResources } from './resources';
 

@@ -1,31 +1,22 @@
 import { createFeature, createSystem } from '@forge-ecs/core';
-import type { SystemDefinition, World } from '@forge-ecs/core';
+import type { SystemDefinition } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
 import type { SimulationContext } from '../contracts/context';
 import { BusData } from './components/bus-data';
-import { WaitingAt, OnBus } from './relations/passenger-relations';
+import { OnBus, WaitingAt } from './relations/passenger-relations';
+import { moveBuses, type BusMovementPolicy } from './systems/move-buses';
+import { processBusStops, type BusStopPolicy } from './systems/process-bus-stops';
+import { syncPassengersToBuses } from './systems/sync-passengers-to-buses';
 
-/** Dependencies for transit movement, passenger synchronization, and stops. */
+/** Configuration for transit system registration and runtime policies. */
 export interface TransitFeatureOptions {
   readonly map: CityMap;
   readonly getContext: () => SimulationContext;
-  readonly moveBuses: (
-    context: SimulationContext,
-    world: World,
-    map: CityMap,
-    dt: number,
-    decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
-  ) => void;
-  readonly syncPassengersToBuses: (context: SimulationContext, world: World) => void;
-  readonly processBusStops: (
-    context: SimulationContext,
-    world: World,
-    map: CityMap,
-    dt: number,
-  ) => void;
+  readonly busMovementPolicy: BusMovementPolicy;
+  readonly busStopPolicy: BusStopPolicy;
 }
 
-/** Registers transit types, rotation history, bus movement, passengers, and stops. */
+/** Registers bus movement, passenger relations, and stop processing. */
 export function createTransitFeature(options: TransitFeatureOptions) {
   return createFeature({
     registerTypes(ecs): void {
@@ -34,30 +25,27 @@ export function createTransitFeature(options: TransitFeatureOptions) {
     registerSystems(ecs): void {
       ecs.systems.addUpdate(
         createSystem<
-          { getContext: () => SimulationContext; map: CityMap },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
+          { getContext: () => SimulationContext; map: CityMap; policy: BusMovementPolicy },
+          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: BusMovementPolicy }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map };
+            return { getContext: options.getContext, map: options.map, policy: options.busMovementPolicy };
           },
-          update(dependencies, dt, world): void {
-            const context = dependencies.getContext();
-            options.moveBuses(context, world, dependencies.map, dt, context.junctionDecisions);
+          update({ getContext, map, policy }, dt, world): void {
+            const context = getContext();
+            moveBuses(context, world, map, dt, context.junctionDecisions, policy);
           },
         }),
         60,
       );
       ecs.systems.addUpdate(
-        createSystem<
-          { getContext: () => SimulationContext },
-          SystemDefinition<{ getContext: () => SimulationContext }>
-        >({
+        createSystem<{ getContext: () => SimulationContext }, SystemDefinition<{ getContext: () => SimulationContext }>>({
           createContext() {
             return { getContext: options.getContext };
           },
           update({ getContext }, _dt, world): void {
             const context = getContext();
-            options.syncPassengersToBuses(context, world);
+            syncPassengersToBuses(context, world);
             context.trafficPaths.clear();
           },
         }),
@@ -65,14 +53,14 @@ export function createTransitFeature(options: TransitFeatureOptions) {
       );
       ecs.systems.addUpdate(
         createSystem<
-          { getContext: () => SimulationContext; map: CityMap },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
+          { getContext: () => SimulationContext; map: CityMap; policy: BusStopPolicy },
+          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: BusStopPolicy }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map };
+            return { getContext: options.getContext, map: options.map, policy: options.busStopPolicy };
           },
-          update(dependencies, dt, world): void {
-            options.processBusStops(dependencies.getContext(), world, dependencies.map, dt);
+          update({ getContext, map, policy }, _dt, world): void {
+            processBusStops(getContext(), world, map, policy);
           },
         }),
         90,

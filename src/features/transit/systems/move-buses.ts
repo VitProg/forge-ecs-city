@@ -1,11 +1,12 @@
 import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { SimulationContext } from '../../contracts/context';
-import type { CardinalDirection } from '../../../simulation/traffic-policy';
+import type { CardinalDirection } from '../../traffic/policies/traffic-policy';
 import { Position } from '@forge-ecs/movement';
 import { advancePath, followPath, PathFollowing, preparePath } from '@forge-ecs/path-following';
 import type { PathSection, PreparedPath } from '@forge-ecs/path-following';
 import { BusData } from '../components/bus-data';
+import { getPolylineLength, getRemainingPolylinePoints } from '../../traffic/utils/vehicle-route-geometry';
 
 const BUS_HALF_LENGTH = 1.1;
 const CROSSWALK_STOP_MARGIN = 0.35;
@@ -23,7 +24,6 @@ export interface BusMovementPolicy {
     map: CityMap,
     routeIndex: number,
   ): readonly Point2[];
-  getPolylineLength(points: readonly Point2[]): number;
   findBusJunctionApproach(
     context: SimulationContext,
     map: CityMap,
@@ -44,11 +44,6 @@ export interface BusMovementPolicy {
     vehicleId: number,
     crosswalk: CityMap['crosswalks'][number],
   ): boolean;
-  getRemainingPolylinePoints(
-    points: readonly Point2[],
-    routeDistance: number,
-    currentPosition: Point2,
-  ): Point2[];
   distanceToCrosswalk(
     path: readonly Point2[],
     crosswalk: CityMap['crosswalks'][number],
@@ -61,9 +56,6 @@ export interface BusMovementPolicy {
     desiredMove: number,
     followerHalfLength: number,
   ): number;
-  pointOnPolyline(points: readonly Point2[], routeDistance: number): Point2;
-  directionOnPolyline(points: readonly Point2[], routeDistance: number): Point2;
-  rotationYFromPlanarDirection(direction: Point2): number;
 }
 
 export function moveBuses(
@@ -76,11 +68,9 @@ export function moveBuses(
 ): void {
   const {
     getCachedBusRoutePoints,
-    getPolylineLength,
     findBusJunctionApproach,
     getJunctionStopLineDistance,
     vehicleRouteCrossesCrosswalk,
-    getRemainingPolylinePoints,
     distanceToCrosswalk,
     constrainMoveForTrafficLeader,
   } = policy;
@@ -266,7 +256,7 @@ export function moveBuses(
   }
 }
 
-/** Подготавливает автобусный путь для общего исполнителя движения. */
+/** Prepares the bus path for the shared movement executor. */
 function prepareBusPath(points: readonly Point2[]): PreparedPath {
   const sections: PathSection[] = [];
   for (let index = 1; index < points.length; index += 1) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from '../../features/city-map/setup/fixed-city-map';
 import { createCityCrosswalkVisualLayout } from '../../features/city-map/crosswalk-visual-layout';
 import {
   crosswalkStripeCount,

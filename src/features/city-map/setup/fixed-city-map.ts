@@ -6,7 +6,7 @@ import type {
   MapNode,
   Point2,
   StopRecord,
-} from '../shared/contracts';
+} from '../../../shared/contracts';
 
 interface ParkRegion {
   readonly xIndex: number;

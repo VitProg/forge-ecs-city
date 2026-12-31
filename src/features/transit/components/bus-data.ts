@@ -1,6 +1,6 @@
 import { component } from '@forge-ecs/core';
 import type { VehicleWaitReason } from '../../../shared/contracts';
-import type { CardinalDirection } from '../../../simulation/traffic-policy';
+import type { CardinalDirection } from '../../traffic/policies/traffic-policy';
 export const BusData = component(() => ({
   routeIndex: 0,
   nextRouteIndex: 1,

@@ -2,11 +2,11 @@ import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { CarRoutePlan, SimulationContext } from '../../contracts/context';
 import { advancePath, followPath, PathFollowing } from '@forge-ecs/path-following';
-import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../../../simulation/traffic-policy';
-import type { CardinalDirection } from '../../../simulation/traffic-policy';
+import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../utils/traffic-route-planning';
 import { Position } from '@forge-ecs/movement';
 import { CarData } from '../components/car-data';
 import { prepareCarPath, readCarPathProgress } from '../prepared-car-path';
+import { directionOfRoadEdge, getRoadEdgeLength, positionOnRoadEdge } from '../utils/vehicle-route-geometry';
 
 const CAR_HALF_LENGTH = 0.8;
 const CAR_TURN_ENTRY_DISTANCE = 1.8;
@@ -37,16 +37,6 @@ export interface CarMovementPolicy {
     desiredMove: number,
     followerHalfLength: number,
   ): number;
-  getRoadEdgeLength(
-    map: CityMap,
-    edge: CityMap['edges'][number],
-    nodesById: SimulationContext['nodesById'],
-  ): number;
-  directionOfRoadEdge(
-    map: CityMap,
-    edge: Pick<CityMap['edges'][number], 'from' | 'to'>,
-    nodesById: SimulationContext['nodesById'],
-  ): CardinalDirection;
   vehicleRouteCrossesCrosswalk(
     context: SimulationContext,
     map: CityMap,
@@ -70,13 +60,6 @@ export interface CarMovementPolicy {
     laneOffset: number,
     nodesById: SimulationContext['nodesById'],
   ): readonly Point2[];
-  positionOnRoadEdge(
-    map: CityMap,
-    edge: CityMap['edges'][number],
-    progress: number,
-    laneOffset: number,
-    nodesById: SimulationContext['nodesById'],
-  ): Point2;
 }
 
 export function moveCars(
@@ -90,13 +73,10 @@ export function moveCars(
   const {
     createCarRemainingRoutePoints,
     constrainMoveForTrafficLeader,
-    getRoadEdgeLength,
-    directionOfRoadEdge,
     vehicleRouteCrossesCrosswalk,
     getJunctionStopLineDistance,
     distanceToCrosswalk,
     createVehicleTurnPath,
-    positionOnRoadEdge,
   } = policy;
   const cars = context.carEntities
     .filter((entity) => entity.isAlive)

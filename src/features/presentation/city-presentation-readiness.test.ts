@@ -11,7 +11,7 @@ import {
 } from './city-presentation-feature';
 import { CityPresentationView } from './components/city-presentation-view';
 import { createCityModelResources } from '../../render/prefabs';
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from '../city-map/setup/fixed-city-map';
 import {
   createCitySimulation,
   createCitySimulationGenerator,

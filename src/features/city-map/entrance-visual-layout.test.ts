@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from '../../simulation/city-map';
+import { createFixedCityMap } from './setup/fixed-city-map';
 import { segmentWorldTransform } from '../../render/segment-transform';
 import { createCityEntranceVisualLayout } from './entrance-visual-layout';
 

@@ -1,24 +1,19 @@
-import { copyResidentRotationSystem } from './systems/copy-resident-rotation-system';
 import { createFeature, createSystem } from '@forge-ecs/core';
-import type { SystemDefinition, World } from '@forge-ecs/core';
+import type { SystemDefinition } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
 import type { SimulationContext } from '../contracts/context';
+import type { PedestrianRuntime } from './pedestrian-runtime';
 import { ResidentData } from './components/resident-data';
 import { TravelUtility } from './components/travel-utility';
 import { ResidentTag } from './tags/resident-tag';
 import { registerCrowdTypes } from '@forge-ecs/crowd';
+import { copyResidentRotationSystem } from './systems/copy-resident-rotation-system';
 
 /** Dependencies for pedestrian update systems in one simulation world. */
 export interface PedestriansFeatureOptions {
   readonly map: CityMap;
   readonly getContext: () => SimulationContext;
-  readonly moveResidents: (
-    context: SimulationContext,
-    world: World,
-    map: CityMap,
-    dt: number,
-  ) => void;
-  readonly syncResidentSpatialIndex: (context: SimulationContext) => void;
+  readonly runtime: PedestrianRuntime;
 }
 
 /** Registers pedestrian types, history, movement, and spatial synchronization. */
@@ -39,7 +34,26 @@ export function createPedestriansFeature(options: PedestriansFeatureOptions) {
             return { getContext: options.getContext, map: options.map };
           },
           update(dependencies, dt, world): void {
-            options.moveResidents(dependencies.getContext(), world, dependencies.map, dt);
+            options.runtime.updateResidentWaitWatchdog(
+              dependencies.getContext(),
+              dependencies.map,
+              dt,
+              world,
+            );
+          },
+        }),
+        25,
+      );
+      ecs.systems.addUpdate(
+        createSystem<
+          { getContext: () => SimulationContext; map: CityMap },
+          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
+        >({
+          createContext() {
+            return { getContext: options.getContext, map: options.map };
+          },
+          update(dependencies, dt, world): void {
+            options.runtime.moveResidents(dependencies.getContext(), world, dependencies.map, dt);
           },
         }),
         30,
@@ -53,7 +67,7 @@ export function createPedestriansFeature(options: PedestriansFeatureOptions) {
             return { getContext: options.getContext };
           },
           update({ getContext }): void {
-            options.syncResidentSpatialIndex(getContext());
+            options.runtime.syncResidentSpatialIndex(getContext());
           },
         }),
         100,

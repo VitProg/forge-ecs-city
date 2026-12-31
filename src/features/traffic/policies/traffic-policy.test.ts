@@ -7,13 +7,15 @@ import {
   getPriorityYieldReason,
   constrainFollowerAdvance,
   prepareTrafficPath,
-  chooseRoadDestinationPlan,
-  chooseNextRoadEdge,
   junctionPathsConflict,
   type JunctionIntent,
   type TrafficPoint,
-  type RoadGraphEdge,
 } from './traffic-policy';
+import {
+  chooseNextRoadEdge,
+  chooseRoadDestinationPlan,
+  type RoadGraphEdge,
+} from '../utils/traffic-route-planning';
 
 describe('traffic policy', () => {
   it('avoids an immediate U-turn when another outgoing road exists', () => {

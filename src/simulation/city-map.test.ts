@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createFixedCityMap } from './city-map';
+import { createFixedCityMap } from '../features/city-map/setup/fixed-city-map';
 
 describe('parameterized city map', () => {
   it.each([4, 6, 8] as const)('builds a connected %s-block pedestrian map', (citySize) => {

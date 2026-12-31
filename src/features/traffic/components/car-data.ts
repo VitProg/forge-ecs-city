@@ -1,6 +1,6 @@
 import { component } from '@forge-ecs/core';
 import type { VehicleWaitReason } from '../../../shared/contracts';
-import type { CardinalDirection } from '../../../simulation/traffic-policy';
+import type { CardinalDirection } from '../policies/traffic-policy';
 export const CarData = component(() => ({
   speedMultiplier: 1,
   roadEdgeId: '',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CrosswalkRecord } from '../shared/contracts';
+import type { CrosswalkRecord } from '../../../shared/contracts';
 import { distanceToCrosswalk, vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 
 const crossing: CrosswalkRecord = {

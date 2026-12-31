@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { CityMap, MapEdge, MapNode } from '../shared/contracts';
-import { createFixedCityMap } from './city-map';
+import type { CityMap, MapEdge, MapNode } from '../../../shared/contracts';
+import { createFixedCityMap } from '../../city-map/setup/fixed-city-map';
 import { createWalkingRouteIndex } from './walking-route-index';
 
 interface SlowRoute {

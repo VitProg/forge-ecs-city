@@ -1,4 +1,4 @@
-import type { CrosswalkRecord, Point2 } from '../shared/contracts';
+import type { CrosswalkRecord, Point2 } from '../../../shared/contracts';
 
 const VEHICLE_HALF_WIDTH = 0.32;
 
