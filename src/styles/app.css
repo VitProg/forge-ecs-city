@@ -34,6 +34,20 @@ button {
   margin: 0 auto;
   padding: 0 34px;
 }
+.app-frame--embedded {
+  padding: 0 16px;
+}
+.app-frame--embedded .topbar,
+.app-frame--embedded .site-footer {
+  display: none;
+}
+.app-frame--embedded .city-layout {
+  padding-top: 12px;
+}
+.app-frame--embedded .viewport {
+  height: min(65vh, 700px);
+  min-height: min(340px, 42vh);
+}
 .topbar {
   height: 74px;
   display: flex;

@@ -26,11 +26,15 @@ export interface AppShell {
   readonly speedSelect: HTMLSelectElement;
 }
 
+export interface AppShellOptions {
+  readonly embedded?: boolean;
+}
+
 /** Creates the responsive city controls and inspection panel. */
-export function createAppShell(root: HTMLElement): AppShell {
+export function createAppShell(root: HTMLElement, options: AppShellOptions = {}): AppShell {
   const logoUrl = `${import.meta.env.BASE_URL}brand/logo.svg`;
   root.innerHTML = `
-    <div class="app-frame">
+    <div class="app-frame${options.embedded ? ' app-frame--embedded' : ''}">
       <header class="topbar">
         <a class="brand" href="https://forge-ecs.dev/" aria-label="ForgeECS home">
           <img class="brand-logo" src="${logoUrl}" alt="ForgeECS" />
