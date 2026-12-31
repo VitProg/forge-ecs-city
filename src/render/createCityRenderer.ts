@@ -15,11 +15,10 @@ import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './cam
 import {
   crosswalkStripeCount,
   crosswalkStripeRotation,
-  laneMarkLength,
   ROAD_MARKING_LAYOUT,
 } from './road-markings';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
-import { outerSidewalkCornerSegments, roadJunctions, uniqueRoadSegments } from './road-layout';
+import { outerSidewalkCornerSegments, roadJunctions } from './road-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
@@ -44,7 +43,6 @@ const PALETTE = {
   cream: 0xe9dfc8,
   coral: 0xe27d61,
   blue: 0x6da6b6,
-  yellow: 0xe6b95e,
   ink: 0x17211f,
   white: 0xf3efe4,
   line: 0x7bc7ad,
@@ -278,34 +276,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       true,
     );
     const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
-    const streetSegments = uniqueRoadSegments(map);
-
-    for (const edge of streetSegments) {
-      const start = nodeById.get(edge.from);
-      const end = nodeById.get(edge.to);
-      if (!start || !end) {
-        continue;
-      }
-
-      const segment = segmentWorldTransform(
-        { x: start.position.x, z: start.position.y },
-        { x: end.position.x, z: end.position.y },
-      );
-      if (segment.length === 0) {
-        continue;
-      }
-      const midX = segment.centerX;
-      const midZ = segment.centerZ;
-      const angle = segment.rotationY;
-      addBox(
-        `centerline-${edge.id}`,
-        PALETTE.yellow,
-        { x: midX, y: 0.025, z: midZ },
-        { x: laneMarkLength(segment.length), y: 0.025, z: 0.08 },
-        angle,
-      );
-    }
-
     for (const corner of outerSidewalkCornerSegments(map, 1.6, 0.5)) {
       addBox(
         `walkway-outer-corner-${corner.id}`,
