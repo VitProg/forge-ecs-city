@@ -33,12 +33,15 @@ import { CityRoadJunctionVisual } from '../city-map/components/road-junction-vis
 import type { CityRoadJunctionVisualData } from '../city-map/components/road-junction-visual';
 import { CityGroundVisual } from '../city-map/components/ground-visual';
 import type { CityGroundVisualData } from '../city-map/components/ground-visual';
+import { CityEntranceVisual } from '../city-map/components/entrance-visual';
+import type { CityEntranceVisualData } from '../city-map/components/entrance-visual';
 import { NodeData } from '../city-map/components/node-data';
 import {
   createBusPrefab,
   createCarPrefab,
   createCrosswalkPrefab,
   createGroundPrefab,
+  createEntrancePrefab,
   createHousePrefab,
   createOfficePrefab,
   createParkPrefab,
@@ -72,7 +75,7 @@ export interface CityPresentationFeatureOptions {
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
-  /** Maximum number of missing static, ground, corner, park, crosswalk, and stop roots per pass. */
+  /** Maximum number of missing static, ground, corner, entrance, park, crosswalk, and stop roots per pass. */
   readonly staticCreationBudget?: number;
 }
 
@@ -143,6 +146,21 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
           syncGroundPose(entity);
         });
         ecs
+          .query(all(Position, NodeData, CityEntranceVisual), none(CityPresentationView))
+          .forEach((entity) => {
+            if (remainingCreations <= 0) {
+              return;
+            }
+
+            syncEntranceEntity(entity, entity.read(CityEntranceVisual), options);
+            remainingCreations -= 1;
+          });
+        ecs
+          .query(all(Position, NodeData, CityEntranceVisual, CityPresentationView))
+          .forEach((entity) => {
+            syncEntrancePose(entity);
+          });
+        ecs
           .query(all(Position, NodeData, CityRoadJunctionVisual), none(CityPresentationView))
           .forEach((entity) => {
             if (remainingCreations <= 0) {
@@ -210,6 +228,60 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
       }, 1000);
     },
   });
+}
+
+function syncEntranceEntity(
+  entity: Entity,
+  visual: CityEntranceVisualData,
+  options: CityPresentationFeatureOptions,
+): void {
+  let view = entity.tryGet(CityPresentationView);
+
+  if (view?.model && view.model.kind !== 'entrance') {
+    entity.delete(CityPresentationView);
+    view = undefined;
+  }
+
+  if (!view) {
+    entity.set(CityPresentationView, {
+      model: undefined,
+      appliedBodyColor: undefined,
+      bridgeOwned: false,
+    });
+    view = entity.ref(CityPresentationView);
+  }
+
+  if (!view.model) {
+    const model = {
+      kind: 'entrance' as const,
+      prefab: createEntrancePrefab(options.resources, visual),
+    };
+
+    try {
+      view.model = model;
+      model.prefab.root.eventMode = 'passive';
+      options.parent.addChild(model.prefab.root);
+    } catch (error) {
+      view.model = undefined;
+      model.prefab.dispose();
+      throw error;
+    }
+  }
+
+  syncEntrancePose(entity);
+}
+
+function syncEntrancePose(entity: Entity): void {
+  const model = entity.tryGet(CityPresentationView)?.model;
+
+  if (!model || model.kind !== 'entrance') {
+    return;
+  }
+
+  const position = entity.read(Position);
+  model.prefab.root.position.set(position.x, 0, position.y);
+  model.prefab.root.rotation.y = 0;
+  model.prefab.root.visible = true;
 }
 
 function syncGroundEntity(

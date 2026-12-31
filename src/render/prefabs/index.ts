@@ -22,6 +22,8 @@ export { createRoadJunctionPrefab } from './road-junction';
 export type { RoadJunctionPrefab, RoadJunctionPrefabParts } from './road-junction';
 export { createGroundPrefab } from './ground';
 export type { GroundPrefab, GroundPrefabParts } from './ground';
+export { createEntrancePrefab } from './entrance';
+export type { EntrancePrefab, EntrancePrefabParts } from './entrance';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

@@ -30,18 +30,7 @@ import type {
   RenderEntityRecord,
 } from '../shared/contracts';
 
-const PALETTE = {
-  sidewalk: 0x9b9e8e,
-  cream: 0xe9dfc8,
-  coral: 0xe27d61,
-  blue: 0x6da6b6,
-  ink: 0x17211f,
-  line: 0x7bc7ad,
-  plant: 0x647f5b,
-  plantLight: 0x84976a,
-  lamp: 0xf3d798,
-  headlight: 0xfff0c1,
-};
+const SELECTION_COLOR = 0x7bc7ad;
 
 const BOX = new CubeGeometry();
 const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
@@ -108,7 +97,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   view.root.addChild(light);
 
   const materials = new Map<number, Material3D>();
-  const meshes = new Map<string, Mesh3D>();
   const presentationResources = createCityModelResources();
   const selectionMeshes: Mesh3D[] = [];
   const selectedPathMeshes: Mesh3D[] = [];
@@ -122,7 +110,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let currentView: 'street' | 'overview' = 'street';
   let cityMap: CityMap | undefined;
   let presentationSelection: SceneSelection | undefined;
-  let activeMapMeshKeys: Set<string> | undefined;
   let destroyed = false;
   let latestFrame: CityRenderFrame | undefined;
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
@@ -152,7 +139,11 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   };
 
   for (let index = 0; index < 4; index += 1) {
-    const mesh = new Mesh3D({ geometry: BOX, material: material(PALETTE.line), castShadow: false });
+    const mesh = new Mesh3D({
+      geometry: BOX,
+      material: material(SELECTION_COLOR),
+      castShadow: false,
+    });
     mesh.visible = false;
     view.root.addChild(mesh);
     selectionMeshes.push(mesh);
@@ -162,7 +153,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     while (selectedPathMeshes.length < pointCount - 1) {
       const mesh = new Mesh3D({
         geometry: BOX,
-        material: material(PALETTE.line),
+        material: material(SELECTION_COLOR),
         castShadow: false,
       });
       mesh.visible = false;
@@ -172,62 +163,13 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     while (selectedPathJoinMeshes.length < pointCount) {
       const mesh = new Mesh3D({
         geometry: TREE_CROWN,
-        material: material(PALETTE.line),
+        material: material(SELECTION_COLOR),
         castShadow: false,
       });
       mesh.visible = false;
       view.root.addChild(mesh);
       selectedPathJoinMeshes.push(mesh);
     }
-  };
-
-  const addBox = (
-    key: string,
-    color: number,
-    position: { x: number; y: number; z: number },
-    scale: { x: number; y: number; z: number },
-    rotationY = 0,
-    castsShadow = false,
-  ): Mesh3D => {
-    activeMapMeshKeys?.add(key);
-    let mesh = meshes.get(key);
-    if (!mesh) {
-      mesh = new Mesh3D({
-        geometry: BOX,
-        material: material(color),
-        castShadow: castsShadow,
-        receiveShadow: castsShadow,
-      });
-      meshes.set(key, mesh);
-      view.root.addChild(mesh);
-    }
-    mesh.position.set(position.x, position.y, position.z);
-    mesh.scale.set(scale.x, scale.y, scale.z);
-    mesh.rotation.y = rotationY;
-    return mesh;
-  };
-
-  const addSphere = (
-    key: string,
-    color: number,
-    position: { x: number; y: number; z: number },
-    scale: { x: number; y: number; z: number },
-  ): Mesh3D => {
-    activeMapMeshKeys?.add(key);
-    let mesh = meshes.get(key);
-    if (!mesh) {
-      mesh = new Mesh3D({
-        geometry: TREE_CROWN,
-        material: material(color),
-        castShadow: true,
-        receiveShadow: true,
-      });
-      meshes.set(key, mesh);
-      view.root.addChild(mesh);
-    }
-    mesh.position.set(position.x, position.y, position.z);
-    mesh.scale.set(scale.x, scale.y, scale.z);
-    return mesh;
   };
 
   const localToWorld = (
@@ -243,94 +185,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       x: centerX + localX * cosine + localZ * sine,
       z: centerZ - localX * sine + localZ * cosine,
     };
-  };
-
-  const renderMap = (map: CityMap): void => {
-    if (cityMap === map) {
-      return;
-    }
-    cityMap = map;
-    const activeKeys = new Set<string>();
-    activeMapMeshKeys = activeKeys;
-    const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
-
-    const mergedSourceIds = new Set(map.blocks.flatMap((block) => block.mergedFrom ?? []));
-    for (const block of map.blocks) {
-      if (!block.mergedFrom?.length && mergedSourceIds.has(block.id)) {
-        continue;
-      }
-      const entranceIds = block.entranceNodeIds?.length
-        ? block.entranceNodeIds
-        : [block.entranceNodeId];
-      const entrances = entranceIds
-        .map((entranceId) => nodeById.get(entranceId))
-        .filter((node) => node !== undefined);
-      for (const entrance of entrances) {
-        const accessEdge = map.edges.find(
-          (edge) => edge.mode === 'walk' && (edge.from === entrance.id || edge.to === entrance.id),
-        );
-        const neighborId = accessEdge?.from === entrance.id ? accessEdge.to : accessEdge?.from;
-        const neighbor = neighborId ? nodeById.get(neighborId) : undefined;
-        if (neighbor) {
-          const accessSegment = segmentWorldTransform(
-            { x: neighbor.position.x, z: neighbor.position.y },
-            { x: entrance.position.x, z: entrance.position.y },
-          );
-          addBox(
-            `entrance-path-${entrance.id}`,
-            PALETTE.sidewalk,
-            {
-              x: accessSegment.centerX,
-              y: 0.09,
-              z: accessSegment.centerZ,
-            },
-            { x: accessSegment.length, y: 0.1, z: 0.48 },
-            accessSegment.rotationY,
-          );
-          const interiorSegment = segmentWorldTransform(
-            { x: entrance.position.x, z: entrance.position.y },
-            { x: block.center.x, z: block.center.y },
-          );
-          addBox(
-            `block-path-${block.id}-${entrance.id}`,
-            PALETTE.sidewalk,
-            {
-              x: interiorSegment.centerX,
-              y: 0.12,
-              z: interiorSegment.centerZ,
-            },
-            { x: interiorSegment.length, y: 0.08, z: 0.42 },
-            interiorSegment.rotationY,
-          );
-          if (block.kind === 'park') {
-            addSphere(
-              `park-entrance-marker-${entrance.id}`,
-              PALETTE.lamp,
-              { x: entrance.position.x, y: 0.145, z: entrance.position.y },
-              { x: 0.16, y: 0.025, z: 0.16 },
-            );
-          }
-        }
-      }
-    }
-
-    for (const [key, mesh] of meshes) {
-      if (
-        key.startsWith('stop-platform-') ||
-        key.startsWith('stop-shelter-') ||
-        key.startsWith('stop-bench-') ||
-        key.startsWith('stop-sign-') ||
-        key.startsWith('street-lamp-') ||
-        /^stop-.+/.test(key)
-      ) {
-        mesh.parent?.removeChild(mesh);
-        mesh.destroy({ children: false, geometry: false, material: false });
-        meshes.delete(key);
-        continue;
-      }
-      mesh.visible = activeKeys.has(key);
-    }
-    activeMapMeshKeys = undefined;
   };
 
   const updateSelectionMarker = (
@@ -652,13 +506,13 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   return {
     presentationFeature,
     prepareMap(map) {
-      renderMap(map);
+      cityMap = map;
     },
     render(frame, selection) {
       latestFrame = frame;
       presentationSelection = selection;
       const mapChanged = cityMap !== frame.map;
-      renderMap(frame.map);
+      cityMap = frame.map;
       if (currentView === 'overview' && mapChanged) {
         fitCity();
       }
