@@ -6,7 +6,6 @@ export const CarData = component(() => ({
   roadEdgeId: '',
   nextRoadEdgeId: '',
   previousNodeId: '',
-  edgeProgress: 0,
   lane: 0,
   stopped: false,
   yielding: false,
@@ -19,5 +18,4 @@ export const CarData = component(() => ({
   reservationApproach: 'north' as CardinalDirection,
   reservationExit: 'north' as CardinalDirection,
   insideJunction: false,
-  turnProgress: -1,
 }));

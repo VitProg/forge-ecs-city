@@ -195,8 +195,8 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(@forge-ecs/core@0.5.2)
       '@forge-ecs/path-following':
-        specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))
+        specifier: 0.1.1
+        version: 0.1.1(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))
       '@forge-ecs/spatial':
         specifier: 0.2.0
         version: 0.2.0(@forge-ecs/core@0.5.2)
@@ -295,8 +295,8 @@ packages:
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
 
-  '@forge-ecs/path-following@0.1.0':
-    resolution: {integrity: sha512-tUAFcqZ2hpYDJMN8zH0Ri76c6HfRCGABzYHBzJSp8TTq8+waUDGTzMQ14+yaS4Lfk4ScHdvRkYBLyh8+AmtmoQ==}
+  '@forge-ecs/path-following@0.1.1':
+    resolution: {integrity: sha512-/6n7mTpmkD7oXQoqWo1G2yrBCYMtCQUgVgzPi+KkPTEGzjurIJvUvYp0MwUy6HKOLvBMZOcvsnthLK92Et7gMQ==}
     engines: {node: '>=22'}
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
@@ -1326,7 +1326,7 @@ snapshots:
     dependencies:
       '@forge-ecs/core': 0.5.2
 
-  '@forge-ecs/path-following@0.1.0(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))':
+  '@forge-ecs/path-following@0.1.1(@forge-ecs/core@0.5.2)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.2))':
     dependencies:
       '@forge-ecs/core': 0.5.2
       '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.2)

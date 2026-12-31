@@ -17,6 +17,7 @@ import { createSimulationLifecycleFeature } from '../features/simulation/simulat
 import type { CarRoutePlan, SimulationContext } from '../features/contracts/context';
 import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/travel-utility-domain';
 import { Position, PreviousPosition, PreviousRotation, Rotation } from '@forge-ecs/movement';
+import { followPath, PathFollowing } from '@forge-ecs/path-following';
 import { NodeData } from '../features/city-map/components/node-data';
 import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
 import { CityStopVisual } from '../features/city-map/components/city-stop-visual';
@@ -31,7 +32,11 @@ import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relati
 import { all, createWorld, type Entity, type FeatureDef, type World } from '@forge-ecs/core';
 import { createUtilityAI } from '@forge-ecs/utility-ai';
 import { createSpatialIndex } from '@forge-ecs/spatial';
-import { createPreparedPolylineSampler } from '../features/traffic/prepared-polyline-sampler';
+import {
+  prepareCarPath,
+  readCarPathProgress,
+  type CarPathProgress,
+} from '../features/traffic/prepared-car-path';
 import {
   createPedestrianCrowdIndex,
   PedestrianQueueSlots,
@@ -172,8 +177,17 @@ export function* createCitySimulationGenerator(
     const map = cityMap;
     const resolveJunctions = (context: SimulationContext, cityMap: CityMap) => {
       return resolveJunctionTraffic(context, cityMap, {
-        getRoadEdgeLength(mapForPolicy, edge, runtimeContext) {
-          return getRoadEdgeLength(mapForPolicy, edge, runtimeContext.nodesById);
+        getCarDistanceToJunction(runtimeContext, mapForPolicy, carEntity) {
+          const car = carEntity.read(CarData);
+          const edge = runtimeContext.roadEdgesById.get(car.roadEdgeId);
+          if (!edge) {
+            return Number.POSITIVE_INFINITY;
+          }
+          const progress = readCityCarPathProgress(runtimeContext, mapForPolicy, carEntity, car);
+          return (
+            getRoadEdgeLength(mapForPolicy, edge, runtimeContext.nodesById) *
+            (1 - progress.edgeProgress)
+          );
         },
         getStopLineDistance(runtimeContext, mapForPolicy, nodeId, vehicleKind) {
           return getJunctionStopLineDistance(runtimeContext, mapForPolicy, nodeId, vehicleKind);
@@ -199,7 +213,6 @@ export function* createCitySimulationGenerator(
       });
     };
     const carTurnPointsByKey = new Map<string, readonly Point2[]>();
-    const preparedCarPolylineSampler = createPreparedPolylineSampler();
     const getCachedCarTurnPath = (
       incoming: CityMap['edges'][number],
       outgoing: CityMap['edges'][number],
@@ -237,20 +250,7 @@ export function* createCitySimulationGenerator(
       createVehicleTurnPath(_map, incoming, outgoing, laneOffset, nodesById) {
         return getCachedCarTurnPath(incoming, outgoing, laneOffset, nodesById);
       },
-      getPolylineLength,
-      sampleTurnPath(points, routeDistance) {
-        const sample = preparedCarPolylineSampler(points, routeDistance);
-
-        return (
-          sample ?? {
-            position: points.at(-1) ?? { x: 0, y: 0 },
-            tangent: { x: 1, y: 0 },
-          }
-        );
-      },
       positionOnRoadEdge,
-      directionVectorOfRoadEdge,
-      rotationYFromPlanarDirection,
     };
     const busMovementPolicy: BusMovementPolicy = {
       getCachedBusRoutePoints,
@@ -631,7 +631,6 @@ export function* createCitySimulationGenerator(
 
       for (let index = 0; index < settings.carCount; index++) {
         let roadEdge: CityMap['edges'][number] | undefined;
-        let edgeProgress = 0;
         let roadPosition: Point2 | undefined;
         for (let attempt = 0; attempt < 96; attempt++) {
           const candidateEdge = roadEdges[Math.floor(random() * roadEdges.length)];
@@ -660,7 +659,6 @@ export function* createCitySimulationGenerator(
             continue;
           }
           roadEdge = candidateEdge;
-          edgeProgress = candidateProgress;
           roadPosition = candidatePosition;
           yield* recordBuildOperation(progress, 'car-placement-attempts');
           break;
@@ -673,22 +671,31 @@ export function* createCitySimulationGenerator(
 
         const initialDirection = directionVectorOfRoadEdge(map, roadEdge, nodesById);
         const initialRotation = rotationYFromPlanarDirection(initialDirection);
+        const speedMultiplier = seededSpeedMultiplier(settings.seed, index, 0xca71, 0.95, 1.05);
         const selectedPlan = chooseRoadDestinationPlan(roadEdges, roadEdge, random);
-        const nextRoadEdge = selectedPlan
-          ? roadEdges.find((candidate) => candidate.id === selectedPlan.edgeIds[1])
-          : chooseNextRoadEdge(roadEdges, roadEdge.to, roadEdge.from, random);
+        const nextRoadEdgeId =
+          selectedPlan?.edgeIds[1] ??
+          chooseNextRoadEdge(roadEdges, roadEdge.to, roadEdge.from, random)?.id;
+        const initialNextRoadEdge = map.edges.find((candidate) => candidate.id === nextRoadEdgeId);
         const car = ecs
           .newEntity()
           .set(Position, { x: roadPosition.x, y: roadPosition.y })
           .set(PreviousPosition, { x: roadPosition.x, y: roadPosition.y })
           .set(Rotation, { angle: -initialRotation })
           .set(PreviousRotation, { angle: -initialRotation })
+          .set(PathFollowing, {
+            path: undefined,
+            distance: 0,
+            speed: 6.1 * speedMultiplier,
+            maxDistancePerUpdate: Number.POSITIVE_INFINITY,
+            paused: false,
+            arrived: false,
+          })
           .set(CarData, {
-            speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0xca71, 0.95, 1.05),
+            speedMultiplier,
             roadEdgeId: roadEdge.id,
-            nextRoadEdgeId: nextRoadEdge?.id ?? '',
+            nextRoadEdgeId: nextRoadEdgeId ?? '',
             previousNodeId: roadEdge.from,
-            edgeProgress,
             lane: CAR_LANE_OFFSET,
             stopped: false,
             yielding: false,
@@ -701,8 +708,18 @@ export function* createCitySimulationGenerator(
             reservationApproach: 'north',
             reservationExit: 'north',
             insideJunction: false,
-            turnProgress: -1,
           });
+
+        if (initialNextRoadEdge) {
+          followPath(
+            car,
+            prepareCarPath(
+              roadPosition,
+              getCachedCarTurnPath(roadEdge, initialNextRoadEdge, CAR_LANE_OFFSET, nodesById),
+            ),
+            { speed: 6.1 * speedMultiplier },
+          );
+        }
 
         carEntities.push(car);
         if (selectedPlan) {
@@ -955,10 +972,13 @@ function updateWaitWatchdogs(
   for (const entity of context.carEntities) {
     const car = entity.read(CarData);
     const edge = context.roadEdgesById.get(car.roadEdgeId);
+    const progress = readCityCarPathProgress(context, map, entity, car);
     context.waitWatchdog.observe(
       entity.id,
-      car.roadEdgeId + (car.turnProgress >= 0 ? ':turn' : ':straight'),
-      car.turnProgress >= 0 ? car.turnProgress : car.edgeProgress * (edge?.length ?? 1),
+      car.roadEdgeId + (progress.turnProgress >= 0 ? ':turn' : ':straight'),
+      progress.turnProgress >= 0
+        ? progress.turnProgress
+        : progress.edgeProgress * (edge?.length ?? 1),
       dt,
     );
   }
@@ -1988,7 +2008,15 @@ function createSelectedDebug(
     reason = bus.waitReason;
   } else {
     const car = entity.read(CarData);
-    remainingPoints = createCarGoalRoutePoints(context, map, entity.id, car, position);
+    const progress = readCityCarPathProgress(context, map, entity, car);
+    remainingPoints = createCarGoalRoutePoints(
+      context,
+      map,
+      entity.id,
+      car,
+      position,
+      progress.turnProgress,
+    );
     targetId =
       context.carPlans.get(entity.id)?.goalNodeId ??
       (car.nextRoadEdgeId || context.roadEdgesById.get(car.roadEdgeId)?.to);
@@ -2048,16 +2076,34 @@ function createSelectedStop(
   };
 }
 
+/** Derives current road progress from the shared path's authoritative distance. */
+function readCityCarPathProgress(
+  context: SimulationContext,
+  map: CityMap,
+  entity: SimEntity,
+  car: ReturnType<typeof CarData.create>,
+): CarPathProgress {
+  const edge = context.roadEdgesById.get(car.roadEdgeId);
+
+  if (!edge) {
+    return { edgeProgress: 0, turnProgress: -1 };
+  }
+
+  return readCarPathProgress(
+    entity.read(PathFollowing),
+    positionOnRoadEdge(map, edge, 0, car.lane, context.nodesById),
+    positionOnRoadEdge(map, edge, 1, car.lane, context.nodesById),
+    getRoadEdgeLength(map, edge, context.nodesById),
+  );
+}
+
 /** Builds one continuous car route through its already-selected turn. */
 function createCarRemainingRoutePoints(
   context: SimulationContext,
   map: CityMap,
-  car: Readonly<{
-    roadEdgeId: string;
-    nextRoadEdgeId: string;
-    lane: number;
-    turnProgress: number;
-  }>,
+  car: Pick<ReturnType<typeof CarData.create>, 'roadEdgeId' | 'nextRoadEdgeId' | 'lane'> & {
+    readonly turnProgress: number;
+  },
   position: Point2,
 ): Point2[] {
   const edge = context.roadEdgesById.get(car.roadEdgeId);
@@ -2095,17 +2141,13 @@ function createCarGoalRoutePoints(
   context: SimulationContext,
   map: CityMap,
   carId: number,
-  car: Readonly<{
-    roadEdgeId: string;
-    nextRoadEdgeId: string;
-    lane: number;
-    turnProgress: number;
-  }>,
+  car: Pick<ReturnType<typeof CarData.create>, 'roadEdgeId' | 'nextRoadEdgeId' | 'lane'>,
   position: Point2,
+  turnProgress: number,
 ): Point2[] {
   const plan = context.carPlans.get(carId);
   if (!plan) {
-    return createCarRemainingRoutePoints(context, map, car, position);
+    return createCarRemainingRoutePoints(context, map, { ...car, turnProgress }, position);
   }
   const routeEdges = plan.edgeIds
     .slice(plan.cursor)
@@ -2123,9 +2165,9 @@ function createCarGoalRoutePoints(
     return points;
   }
 
-  if (car.turnProgress >= 0 && nextEdge) {
+  if (turnProgress >= 0 && nextEdge) {
     const turnPath = createVehicleTurnPath(map, currentEdge, nextEdge, car.lane, context.nodesById);
-    points.push(...getRemainingPolylinePoints(turnPath, car.turnProgress, position).slice(1));
+    points.push(...getRemainingPolylinePoints(turnPath, turnProgress, position).slice(1));
     points.push(positionOnRoadEdge(map, nextEdge, 1, car.lane, context.nodesById));
     firstFollowingEdgeIndex = 2;
   } else if (nextEdge) {
@@ -2267,7 +2309,14 @@ function createVehicleRemainingPath(
       position,
     );
   } else {
-    points = createCarRemainingRoutePoints(context, map, vehicle.read(CarData), position);
+    const car = vehicle.read(CarData);
+    const progress = readCityCarPathProgress(context, map, vehicle, car);
+    points = createCarRemainingRoutePoints(
+      context,
+      map,
+      { ...car, turnProgress: progress.turnProgress },
+      position,
+    );
   }
   const bounded = resamplePolyline(points, 12);
   context.trafficPaths.set(vehicle.id, bounded);

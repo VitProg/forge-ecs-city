@@ -1,3 +1,4 @@
+import type { Entity } from '@forge-ecs/core';
 import type { SimulationContext } from '../../contracts/context';
 import type { CityMap } from '../../../shared/contracts';
 import { BusData } from '../../transit/components/bus-data';
@@ -27,7 +28,7 @@ interface BusJunctionApproach {
 
 /** Geometry and occupancy queries supplied by the owning simulation runtime. */
 export interface JunctionTrafficPolicy {
-  getRoadEdgeLength(map: CityMap, edge: RoadEdge, context: SimulationContext): number;
+  getCarDistanceToJunction(context: SimulationContext, map: CityMap, car: Entity): number;
   getStopLineDistance(
     context: SimulationContext,
     map: CityMap,
@@ -88,8 +89,7 @@ export function resolveJunctionTraffic(
       continue;
     }
 
-    const distanceToJunction =
-      policy.getRoadEdgeLength(map, edge, context) * (1 - data.edgeProgress);
+    const distanceToJunction = policy.getCarDistanceToJunction(context, map, entity);
 
     if (
       distanceToJunction <=

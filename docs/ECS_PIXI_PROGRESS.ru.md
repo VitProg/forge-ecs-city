@@ -169,6 +169,10 @@ createFixedCityMapGenerator действительно останавливае�
 
 Текущие movement и crowd описывают движение и разведение в плоскости XY. В будущей очереди отдельно рассмотрим объёмные movement-3d/crowd-3d с XYZ, quaternion pose, bounding spheres и 3D neighbor index; названия пока рабочие. Это не включает наземных агентов на navmesh, уровнях или склонах, для них требуется отдельный контракт.
 
+
+## Checkpoint City — 2026-12-31
+
+B3 car executor now delegates position and rotation advancement to `@forge-ecs/path-following` `advancePath`, with traffic-provided distance limits. `PathFollowing.distance` supplies car road/turn progress; the old `edgeProgress` and `turnProgress` fields were removed from `CarData`. Shared current/next-edge mapping remains City-owned. Targeted seeded-car traffic regression, TypeScript, ESLint, and Prettier checks pass. A separate `src/features/devtools/city-devtools.ts` helper is prepared against adapter 0.1.1 source with a typed catalog of City definitions, event/system metadata, an enabled public-showcase connection, and replacement/disposal lifecycle. It is not yet attached to simulation or main. The local 0.1.1 package is installed, but registry lookup failed with `ENOTFOUND registry.npmjs.org`; `package.json`/workspace specify 0.1.1 while `pnpm-lock.yaml` still resolves 0.1.0. Do not commit until registry access is restored and the registry lockfile can be regenerated, or keep the dev archive strictly temporary.
 ## Текущий checkpoint City
 
 Shared movement владеет `Position`/`PreviousPosition` и `Rotation`/`PreviousRotation` машин и автобусов с общей history system; общий line sampling используется только на автомобильных поворотах, остальное движение и маршруты остаются City-owned.

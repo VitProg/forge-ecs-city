@@ -1,5 +1,7 @@
 import { createFeature, createSystem } from '@forge-ecs/core';
 import type { SystemDefinition, World } from '@forge-ecs/core';
+import { PathArrivalEvent, PathFollowing, PathMovementTag } from '@forge-ecs/path-following';
+import { FreeMovementTag } from '@forge-ecs/movement';
 import type { CityMap } from '../../shared/contracts';
 import type { SimulationContext } from '../contracts/context';
 import { CarData } from './components/car-data';
@@ -26,7 +28,12 @@ export interface TrafficFeatureOptions {
 export function createTrafficFeature(options: TrafficFeatureOptions) {
   return createFeature({
     registerTypes(ecs): void {
-      ecs.types.component(CarData);
+      ecs.types
+        .component(CarData)
+        .component(PathFollowing)
+        .tag(PathMovementTag)
+        .tag(FreeMovementTag)
+        .event(PathArrivalEvent);
     },
     registerSystems(ecs): void {
       ecs.systems.addUpdate(

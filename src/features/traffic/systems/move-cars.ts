@@ -1,14 +1,15 @@
 import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { CarRoutePlan, SimulationContext } from '../../contracts/context';
+import { advancePath, followPath, PathFollowing } from '@forge-ecs/path-following';
 import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../../../simulation/traffic-policy';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position, Rotation } from '@forge-ecs/movement';
+import { Position } from '@forge-ecs/movement';
 import { CarData } from '../components/car-data';
+import { prepareCarPath, readCarPathProgress } from '../prepared-car-path';
 
 const CAR_HALF_LENGTH = 0.8;
 const CAR_TURN_ENTRY_DISTANCE = 1.8;
-const CAR_TURN_EXIT_DISTANCE = 2.4;
 const CROSSWALK_STOP_MARGIN = 0.35;
 const STOP_LINE_EPSILON = 0.001;
 
@@ -17,13 +18,8 @@ type CarMovementState = Readonly<{
   nextRoadEdgeId: string;
   lane: number;
   turnProgress: number;
+  edgeProgress: number;
 }>;
-
-/** Position and tangent sampled from the existing line-segment turn points. */
-export interface CarTurnSample {
-  readonly position: Point2;
-  readonly tangent: Point2;
-}
 
 /** Runtime geometry and safety policies used by car movement. */
 export interface CarMovementPolicy {
@@ -74,8 +70,6 @@ export interface CarMovementPolicy {
     laneOffset: number,
     nodesById: SimulationContext['nodesById'],
   ): readonly Point2[];
-  getPolylineLength(points: readonly Point2[]): number;
-  sampleTurnPath(points: readonly Point2[], routeDistance: number): CarTurnSample;
   positionOnRoadEdge(
     map: CityMap,
     edge: CityMap['edges'][number],
@@ -83,12 +77,6 @@ export interface CarMovementPolicy {
     laneOffset: number,
     nodesById: SimulationContext['nodesById'],
   ): Point2;
-  directionVectorOfRoadEdge(
-    map: CityMap,
-    edge: CityMap['edges'][number],
-    nodesById: SimulationContext['nodesById'],
-  ): Point2;
-  rotationYFromPlanarDirection(direction: Point2): number;
 }
 
 export function moveCars(
@@ -108,19 +96,32 @@ export function moveCars(
     getJunctionStopLineDistance,
     distanceToCrosswalk,
     createVehicleTurnPath,
-    getPolylineLength,
-    sampleTurnPath,
     positionOnRoadEdge,
-    directionVectorOfRoadEdge,
-    rotationYFromPlanarDirection,
   } = policy;
   const cars = context.carEntities
     .filter((entity) => entity.isAlive)
-    .map((entity) => ({
-      entity,
-      data: entity.read(CarData),
-      position: entity.read(Position),
-    }))
+    .map((entity) => {
+      const data = entity.read(CarData);
+      const edge = context.roadEdgesById.get(data.roadEdgeId);
+      const following = entity.read(PathFollowing);
+      const progress = edge
+        ? readCarPathProgress(
+            following,
+            positionOnRoadEdge(map, edge, 0, data.lane, context.nodesById),
+            positionOnRoadEdge(map, edge, 1, data.lane, context.nodesById),
+            getRoadEdgeLength(map, edge, context.nodesById),
+          )
+        : { edgeProgress: 0, turnProgress: -1 };
+
+      return {
+        entity,
+        data,
+        position: entity.read(Position),
+        following,
+        edgeProgress: progress.edgeProgress,
+        turnProgress: progress.turnProgress,
+      };
+    })
     .sort((left, right) => left.entity.id - right.entity.id);
 
   if (cars.length === 0) {
@@ -137,12 +138,17 @@ export function moveCars(
     const edge = edgeById.get(data.roadEdgeId);
     const nextEdge = edgeById.get(data.nextRoadEdgeId);
 
-    if (data.turnProgress >= 0) {
+    if (car.turnProgress >= 0) {
       const followingDistance = constrainMoveForTrafficLeader(
         context,
         map,
         car.entity,
-        createCarRemainingRoutePoints(context, map, data, car.position),
+        createCarRemainingRoutePoints(
+          context,
+          map,
+          { ...data, edgeProgress: car.edgeProgress, turnProgress: car.turnProgress },
+          car.position,
+        ),
         speedDistance * data.speedMultiplier,
         CAR_HALF_LENGTH,
       );
@@ -158,7 +164,7 @@ export function moveCars(
     }
 
     const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
-    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
+    const distanceToJunction = edgeLength * (1 - car.edgeProgress);
     const decision = decisions.get(String(car.entity.id));
     let moveDistance = speedDistance * data.speedMultiplier;
     let yielding = false;
@@ -204,7 +210,12 @@ export function moveCars(
       waitReason ??= context.junctionWaitReasons.get(String(car.entity.id)) ?? 'junction-occupied';
     }
 
-    const carPath = createCarRemainingRoutePoints(context, map, data, car.position);
+    const carPath = createCarRemainingRoutePoints(
+      context,
+      map,
+      { ...data, edgeProgress: car.edgeProgress, turnProgress: car.turnProgress },
+      car.position,
+    );
     for (const crosswalk of context.requestedCrosswalks) {
       if (
         context.waitWatchdog.isRecovering(car.entity.id) &&
@@ -232,8 +243,8 @@ export function moveCars(
         continue;
       }
 
-      if (leader.data.edgeProgress > data.edgeProgress) {
-        const gap = (leader.data.edgeProgress - data.edgeProgress) * edgeLength;
+      if (leader.edgeProgress > car.edgeProgress) {
+        const gap = (leader.edgeProgress - car.edgeProgress) * edgeLength;
         const leaderLimit = Math.max(0, gap - 1.6);
         if (leaderLimit + STOP_LINE_EPSILON < moveDistance) {
           yielding = true;
@@ -247,7 +258,12 @@ export function moveCars(
       context,
       map,
       car.entity,
-      createCarRemainingRoutePoints(context, map, data, car.position),
+      createCarRemainingRoutePoints(
+        context,
+        map,
+        { ...data, edgeProgress: car.edgeProgress, turnProgress: car.turnProgress },
+        car.position,
+      ),
       moveDistance,
       CAR_HALF_LENGTH,
     );
@@ -281,157 +297,68 @@ export function moveCars(
     const edge = edgeById.get(data.roadEdgeId);
     const nextEdge = edgeById.get(data.nextRoadEdgeId);
     const moveDistance = desiredMoves.get(car.entity.id) ?? 0;
+    const following = car.entity.ref(PathFollowing);
+    const distanceToPathEnd = following.path
+      ? Math.max(0, following.path.length - following.distance)
+      : 0;
 
     if (!edge || !nextEdge) {
       continue;
     }
 
-    if (data.turnProgress >= 0) {
-      const turnPath = createVehicleTurnPath(map, edge, nextEdge, data.lane, context.nodesById);
-      const turnLength = getPolylineLength(turnPath);
-      data.turnProgress += moveDistance;
-
-      if (data.turnProgress >= turnLength) {
-        const distanceAfterTurn = data.turnProgress - turnLength;
-        data.previousNodeId = nextEdge.from;
-        data.roadEdgeId = nextEdge.id;
-        data.edgeProgress = Math.min(
-          1,
-          (CAR_TURN_EXIT_DISTANCE + distanceAfterTurn) /
-            getRoadEdgeLength(map, nextEdge, context.nodesById),
-        );
-        data.turnProgress = -1;
-        data.insideJunction = false;
-        data.reservationNodeId = '';
-        data.arrivalTick = -1;
-        data.stallSinceTick = -1;
-        data.nextRoadEdgeId = advanceCarRoutePlan(context, roadEdges, car.entity.id, nextEdge);
-        const currentEdge = edgeById.get(data.roadEdgeId);
-        const nextPosition = currentEdge
-          ? positionOnRoadEdge(map, currentEdge, data.edgeProgress, data.lane, context.nodesById)
-          : undefined;
-        const nextDirection = currentEdge
-          ? directionVectorOfRoadEdge(map, currentEdge, context.nodesById)
-          : undefined;
-        if (nextPosition && nextDirection) {
-          car.entity.ref(Position).x = nextPosition.x;
-          car.entity.ref(Position).y = nextPosition.y;
-          car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(nextDirection);
-        }
-      } else {
-        const turnSample = sampleTurnPath(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnSample.position.x;
-        car.entity.ref(Position).y = turnSample.position.y;
-        car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(turnSample.tangent);
-      }
-
-      data.stopped = moveDistance <= 0.0001;
-      if (moveDistance > 0) {
-        context.carsMoved++;
-      }
-      continue;
-    }
-
     const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
-    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
-    const remainingMove = moveDistance;
     const enteredTurn =
       data.reservationGranted &&
-      distanceToJunction - remainingMove <= CAR_TURN_ENTRY_DISTANCE &&
+      edgeLength * (1 - car.edgeProgress) - moveDistance <= CAR_TURN_ENTRY_DISTANCE &&
       !data.insideJunction;
 
     if (enteredTurn) {
-      data.turnProgress = Math.max(0, CAR_TURN_ENTRY_DISTANCE - distanceToJunction + remainingMove);
       data.insideJunction = true;
       data.reservationGranted = false;
       data.reservationNodeId = edge.to;
       data.reservationApproach = directionOfRoadEdge(map, edge, context.nodesById);
       data.reservationExit = directionOfRoadEdge(map, nextEdge, context.nodesById);
-    } else {
-      data.edgeProgress += remainingMove / edgeLength;
     }
 
-    if (data.turnProgress >= 0) {
-      const turnPath = createVehicleTurnPath(map, edge, nextEdge, data.lane, context.nodesById);
-      const turnLength = getPolylineLength(turnPath);
-
-      if (data.turnProgress >= turnLength) {
-        const distanceAfterTurn = data.turnProgress - turnLength;
-        data.previousNodeId = nextEdge.from;
-        data.roadEdgeId = nextEdge.id;
-        data.edgeProgress = Math.min(
-          1,
-          (CAR_TURN_EXIT_DISTANCE + distanceAfterTurn) /
-            getRoadEdgeLength(map, nextEdge, context.nodesById),
-        );
-        data.turnProgress = -1;
-        data.insideJunction = false;
-        data.reservationNodeId = '';
-        data.arrivalTick = -1;
-        data.stallSinceTick = -1;
-        data.nextRoadEdgeId = advanceCarRoutePlan(context, roadEdges, car.entity.id, nextEdge);
-        const currentEdge = edgeById.get(data.roadEdgeId);
-        const nextPosition = currentEdge
-          ? positionOnRoadEdge(map, currentEdge, data.edgeProgress, data.lane, context.nodesById)
-          : undefined;
-        const nextDirection = currentEdge
-          ? directionVectorOfRoadEdge(map, currentEdge, context.nodesById)
-          : undefined;
-        if (nextPosition && nextDirection) {
-          car.entity.ref(Position).x = nextPosition.x;
-          car.entity.ref(Position).y = nextPosition.y;
-          car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(nextDirection);
-        }
-      } else {
-        const turnSample = sampleTurnPath(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnSample.position.x;
-        car.entity.ref(Position).y = turnSample.position.y;
-        car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(turnSample.tangent);
-      }
-
-      data.stopped = moveDistance <= 0.0001;
-      if (moveDistance > 0) {
-        context.carsMoved++;
-      }
-      continue;
-    }
-
-    const currentEdge = edgeById.get(data.roadEdgeId);
-
-    if (!currentEdge) {
-      continue;
-    }
-
-    const currentLength = getRoadEdgeLength(map, currentEdge, context.nodesById);
-
-    if (data.insideJunction && data.edgeProgress * currentLength >= 2.4) {
-      data.insideJunction = false;
-      data.reservationGranted = false;
-      data.reservationNodeId = '';
-      data.arrivalTick = -1;
-      data.stallSinceTick = -1;
-    }
-
-    const position = positionOnRoadEdge(
-      map,
-      currentEdge,
-      data.edgeProgress,
-      data.lane,
-      context.nodesById,
-    );
-    car.entity.ref(Position).x = position.x;
-    car.entity.ref(Position).y = position.y;
-    if (moveDistance > 0) {
-      const direction = directionVectorOfRoadEdge(map, currentEdge, context.nodesById);
-      car.entity.ref(Rotation).angle = -rotationYFromPlanarDirection(direction);
-    }
-    car.entity.ref(CarData).stopped = moveDistance <= 0.0001;
+    advancePath(world, car.entity, dt, moveDistance);
+    data.stopped = moveDistance <= 0.0001;
 
     if (moveDistance > 0) {
       context.carsMoved++;
     }
+
+    if (!following.arrived) {
+      continue;
+    }
+
+    const distanceAfterTurn = Math.max(0, moveDistance - distanceToPathEnd);
+
+    data.previousNodeId = nextEdge.from;
+    data.roadEdgeId = nextEdge.id;
+    data.insideJunction = false;
+    data.reservationGranted = false;
+    data.reservationNodeId = '';
+    data.arrivalTick = -1;
+    data.stallSinceTick = -1;
+    data.nextRoadEdgeId = advanceCarRoutePlan(context, roadEdges, car.entity.id, nextEdge);
+
+    const followingEdge = edgeById.get(data.nextRoadEdgeId);
+    if (followingEdge?.from === nextEdge.to) {
+      const position = car.entity.read(Position);
+      const turnPath = createVehicleTurnPath(
+        map,
+        nextEdge,
+        followingEdge,
+        data.lane,
+        context.nodesById,
+      );
+      const preparedPath = prepareCarPath(position, turnPath);
+      followPath(car.entity, preparedPath, { speed: 6.1 * data.speedMultiplier });
+      if (distanceAfterTurn > 0) {
+        advancePath(world, car.entity, dt, distanceAfterTurn);
+      }
+    }
   }
-  void world;
 }
 
 function advanceCarRoutePlan(
