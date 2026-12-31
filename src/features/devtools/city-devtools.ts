@@ -6,7 +6,8 @@ import {
   PreviousRotation,
   Rotation,
 } from '@forge-ecs/movement';
-import { attachDevtools, type DevtoolsConnection, type WorldDefinition } from '@forge-ecs/devtools';
+import type { WorldDefinition } from '@forge-ecs/devtools';
+import { attachDevtools, type PixiDevtoolsConnection } from '@forge-ecs/devtools-pixi';
 import { PathArrivalEvent, PathFollowing, PathMovementTag } from '@forge-ecs/path-following';
 import { NodeData } from '../city-map/components/node-data';
 import { CityStaticVisual } from '../city-map/components/static-visual-data';
@@ -122,8 +123,7 @@ export interface CityDevtoolsHost {
 
 /** Creates the public-showcase DevTools connection without a development-only gate. */
 export function createCityDevtoolsHost(initialWorld?: World): CityDevtoolsHost {
-  const connection = attachDevtools({ enabled: true });
-  let registration: ReturnType<DevtoolsConnection['addWorld']> | undefined;
+  let connection: PixiDevtoolsConnection | undefined;
   let currentWorld: World | undefined;
   let disposed = false;
 
@@ -132,17 +132,33 @@ export function createCityDevtoolsHost(initialWorld?: World): CityDevtoolsHost {
       throw new Error('City DevTools host has been disposed.');
     }
     if (world === currentWorld) {
-      return registration?.worldId;
+      return world && connection ? connection.worldId(world) : undefined;
     }
 
-    const nextRegistration = world
-      ? connection.addWorld(createCityWorldDefinition(world))
-      : undefined;
-    const previousRegistration = registration;
-    registration = nextRegistration;
+    connection?.dispose();
+    connection = undefined;
+    currentWorld = undefined;
+
+    if (!world) {
+      return undefined;
+    }
+
+    const definition = createCityWorldDefinition(world);
+    const nextConnection = attachDevtools(world, {
+      label: definition.label,
+      description: definition.description,
+      descriptors: definition.descriptors,
+      states: definition.states,
+      resources: definition.resources,
+      events: definition.events,
+      systems: definition.systems,
+      entityLabel: definition.entityLabel,
+      source: definition.source,
+      observeCore: definition.observeCore,
+    });
+    connection = nextConnection;
     currentWorld = world;
-    previousRegistration?.dispose();
-    return registration?.worldId;
+    return nextConnection.worldId(world);
   };
 
   if (initialWorld) {
@@ -151,16 +167,15 @@ export function createCityDevtoolsHost(initialWorld?: World): CityDevtoolsHost {
 
   return {
     replaceWorld,
-    worldId: () => registration?.worldId,
+    worldId: () => (currentWorld && connection ? connection.worldId(currentWorld) : undefined),
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
-      registration?.dispose();
-      registration = undefined;
+      connection?.dispose();
+      connection = undefined;
       currentWorld = undefined;
-      connection.dispose();
     },
   };
 }
