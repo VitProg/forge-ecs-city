@@ -6,6 +6,7 @@ import { CityRoadSurfaceVisual } from './components/road-surface-visual';
 import { CityParkVisual } from './components/park-visual';
 import { CityCrosswalkVisual } from './components/crosswalk-visual';
 import { CityRoadJunctionVisual } from './components/road-junction-visual';
+import { CityGroundVisual } from './components/ground-visual';
 
 /** Registers the descriptors owned by this City domain. */
 export const CityMapFeature = createFeature({
@@ -17,5 +18,6 @@ export const CityMapFeature = createFeature({
     ecs.types.component(CityParkVisual);
     ecs.types.component(CityCrosswalkVisual);
     ecs.types.component(CityRoadJunctionVisual);
+    ecs.types.component(CityGroundVisual);
   },
 });

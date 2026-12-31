@@ -13,7 +13,6 @@ import type { FeatureDef } from '@forge-ecs/core';
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
-import { outerSidewalkCornerSegments } from './road-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
@@ -33,7 +32,6 @@ import type {
 
 const PALETTE = {
   sidewalk: 0x9b9e8e,
-  grass: 0x69836d,
   cream: 0xe9dfc8,
   coral: 0xe27d61,
   blue: 0x6da6b6,
@@ -254,31 +252,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     cityMap = map;
     const activeKeys = new Set<string>();
     activeMapMeshKeys = activeKeys;
-    const cityCenterX = (map.bounds.minX + map.bounds.maxX) / 2;
-    const cityCenterZ = (map.bounds.minY + map.bounds.maxY) / 2;
-    addBox(
-      'ground',
-      PALETTE.grass,
-      { x: cityCenterX, y: -0.3, z: cityCenterZ },
-      {
-        x: map.bounds.maxX - map.bounds.minX + 8,
-        y: 0.35,
-        z: map.bounds.maxY - map.bounds.minY + 8,
-      },
-      0,
-      true,
-    );
     const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
-    for (const corner of outerSidewalkCornerSegments(map, 1.6, 0.5)) {
-      addBox(
-        `walkway-outer-corner-${corner.id}`,
-        PALETTE.sidewalk,
-        { x: corner.x, y: 0.02, z: corner.z },
-        { x: corner.length, y: 0.12, z: 0.5 },
-        corner.rotationY,
-        true,
-      );
-    }
 
     const mergedSourceIds = new Set(map.blocks.flatMap((block) => block.mergedFrom ?? []));
     for (const block of map.blocks) {

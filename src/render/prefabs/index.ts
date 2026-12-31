@@ -20,6 +20,8 @@ export { createCrosswalkPrefab } from './crosswalk';
 export type { CrosswalkPrefab, CrosswalkPrefabParts } from './crosswalk';
 export { createRoadJunctionPrefab } from './road-junction';
 export type { RoadJunctionPrefab, RoadJunctionPrefabParts } from './road-junction';
+export { createGroundPrefab } from './ground';
+export type { GroundPrefab, GroundPrefabParts } from './ground';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

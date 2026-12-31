@@ -2,6 +2,7 @@ import { component } from '@forge-ecs/core';
 import type {
   CityPrefab,
   CrosswalkPrefabParts,
+  GroundPrefabParts,
   HousePrefabParts,
   OfficePrefabParts,
   ParkPrefabParts,
@@ -25,6 +26,7 @@ export type CityPresentationKind =
   | 'park'
   | 'crosswalk'
   | 'road-junction'
+  | 'ground'
   | 'stop'
   | 'streetlight';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
@@ -39,6 +41,7 @@ export type CityPresentationModel =
   | { readonly kind: 'park'; readonly prefab: CityPrefab<ParkPrefabParts> }
   | { readonly kind: 'crosswalk'; readonly prefab: CityPrefab<CrosswalkPrefabParts> }
   | { readonly kind: 'road-junction'; readonly prefab: CityPrefab<RoadJunctionPrefabParts> }
+  | { readonly kind: 'ground'; readonly prefab: CityPrefab<GroundPrefabParts> }
   | { readonly kind: 'stop'; readonly prefab: CityPrefab<ShelterPrefabParts> }
   | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
   | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };

@@ -8,6 +8,7 @@ import { createCityStaticVisualLayout } from '../features/city-map/static-visual
 import { createCityRoadSurfaceLayout } from '../features/city-map/road-surface-layout';
 import { createCityParkVisualLayout } from '../features/city-map/park-visual-layout';
 import { createCityCrosswalkVisualLayout } from '../features/city-map/crosswalk-visual-layout';
+import { createCityGroundVisualLayout } from '../features/city-map/ground-visual-layout';
 
 describe('city simulation', () => {
   it('cancels a staged replacement without disposing the active runtime', () => {
@@ -496,8 +497,10 @@ describe('city simulation', () => {
     const roadSurfaceCount = createCityRoadSurfaceLayout(simulation.map).length;
     const parkVisualCount = createCityParkVisualLayout(simulation.map).length;
     const crosswalkVisualCount = createCityCrosswalkVisualLayout(simulation.map).length;
+    expect(createCityGroundVisualLayout(simulation.map).visual.width).toBeGreaterThan(0);
     expect(frame.stats.ecsEntities).toBe(
       simulation.map.nodes.length +
+        1 +
         staticVisualCount +
         roadSurfaceCount +
         parkVisualCount +

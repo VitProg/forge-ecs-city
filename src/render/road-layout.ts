@@ -12,11 +12,25 @@ export interface SidewalkEndpointTrims {
 
 export interface OuterSidewalkCornerSegment {
   readonly id: string;
+  readonly nodeId: string;
+  readonly outwardX: -1 | 1;
+  readonly outwardZ: -1 | 1;
   readonly x: number;
   readonly z: number;
   readonly length: number;
   readonly rotationY: number;
 }
+
+export interface OuterSidewalkCornerArcSegment {
+  readonly x: number;
+  readonly z: number;
+  readonly length: number;
+  readonly rotationY: number;
+}
+
+export const OUTER_SIDEWALK_OFFSET = 1.6;
+export const OUTER_SIDEWALK_WIDTH = 0.5;
+export const OUTER_SIDEWALK_CORNER_SEGMENT_COUNT = 6;
 
 /** Returns one stable edge for each undirected road segment. */
 export function uniqueRoadSegments(map: CityMap): readonly MapEdge[] {
@@ -99,9 +113,9 @@ export function sidewalkEndpointTrims(
 /** Builds joined bevel segments only at graph-confirmed outer L corners. */
 export function outerSidewalkCornerSegments(
   map: CityMap,
-  sidewalkOffset: number,
-  sidewalkWidth: number,
-  segmentCount = 6,
+  sidewalkOffset = OUTER_SIDEWALK_OFFSET,
+  sidewalkWidth = OUTER_SIDEWALK_WIDTH,
+  segmentCount = OUTER_SIDEWALK_CORNER_SEGMENT_COUNT,
 ): readonly OuterSidewalkCornerSegment[] {
   const roadNodes = map.nodes.filter((node) => node.kind === 'road');
   if (roadNodes.length === 0 || segmentCount < 2) {
@@ -156,27 +170,58 @@ export function outerSidewalkCornerSegments(
       continue;
     }
 
-    const arcLength = (Math.PI / 2) * sidewalkOffset;
-    const segmentLength = arcLength / segmentCount + sidewalkWidth * 0.12;
-    for (let index = 0; index < segmentCount; index += 1) {
-      const startAngle = (index / segmentCount) * (Math.PI / 2);
-      const endAngle = ((index + 1) / segmentCount) * (Math.PI / 2);
-      const middleAngle = (startAngle + endAngle) / 2;
-      const radialX = Math.cos(middleAngle) * outwardX;
-      const radialZ = Math.sin(middleAngle) * outwardZ;
-      const tangentX = Math.sin(middleAngle) * outwardX;
-      const tangentZ = -Math.cos(middleAngle) * outwardZ;
+    const arcSegments = outerSidewalkCornerArcSegments(
+      outwardX as -1 | 1,
+      outwardZ as -1 | 1,
+      sidewalkOffset,
+      sidewalkWidth,
+      segmentCount,
+    );
+    for (const [index, arc] of arcSegments.entries()) {
       segments.push({
         id: `${corner.id}-${index}`,
-        x: corner.position.x + radialX * sidewalkOffset,
-        z: corner.position.y + radialZ * sidewalkOffset,
-        length: segmentLength,
-        rotationY: Math.atan2(tangentZ, tangentX),
+        nodeId: corner.id,
+        outwardX: outwardX as -1 | 1,
+        outwardZ: outwardZ as -1 | 1,
+        x: corner.position.x + arc.x,
+        z: corner.position.y + arc.z,
+        length: arc.length,
+        rotationY: arc.rotationY,
       });
     }
   }
 
   return segments;
+}
+
+/** Returns the local bevel meshes used to join one outer sidewalk corner. */
+export function outerSidewalkCornerArcSegments(
+  outwardX: -1 | 1,
+  outwardZ: -1 | 1,
+  sidewalkOffset = OUTER_SIDEWALK_OFFSET,
+  sidewalkWidth = OUTER_SIDEWALK_WIDTH,
+  segmentCount = OUTER_SIDEWALK_CORNER_SEGMENT_COUNT,
+): readonly OuterSidewalkCornerArcSegment[] {
+  if (segmentCount < 2) {
+    return [];
+  }
+  const arcLength = (Math.PI / 2) * sidewalkOffset;
+  const segmentLength = arcLength / segmentCount + sidewalkWidth * 0.12;
+  return Array.from({ length: segmentCount }, (_, index) => {
+    const startAngle = (index / segmentCount) * (Math.PI / 2);
+    const endAngle = ((index + 1) / segmentCount) * (Math.PI / 2);
+    const middleAngle = (startAngle + endAngle) / 2;
+    const radialX = Math.cos(middleAngle) * outwardX;
+    const radialZ = Math.sin(middleAngle) * outwardZ;
+    const tangentX = Math.sin(middleAngle) * outwardX;
+    const tangentZ = -Math.cos(middleAngle) * outwardZ;
+    return {
+      x: radialX * sidewalkOffset,
+      z: radialZ * sidewalkOffset,
+      length: segmentLength,
+      rotationY: Math.atan2(tangentZ, tangentX),
+    };
+  });
 }
 
 /** Returns road nodes with at least two distinct road approaches for asphalt fills. */
