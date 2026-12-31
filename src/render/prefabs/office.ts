@@ -1,6 +1,7 @@
-import type { Mesh3D } from '@pixi/3d';
+import type { BatchedMesh3D, Mesh3D } from '@pixi/3d';
 import type { CityModelResources } from './resources';
 import type { CityPrefab } from './types';
+import { createBuildingWindows } from './building-windows';
 
 const FRAME_COLOR = 0xdad7c8;
 const INK_COLOR = 0x17211f;
@@ -19,6 +20,7 @@ export type OfficePrefabParts =
       readonly plinth: Mesh3D;
       readonly body: Mesh3D;
       readonly roof: Mesh3D;
+      readonly windows: BatchedMesh3D;
     }
   | { readonly role: 'entry'; readonly body: Mesh3D };
 
@@ -74,7 +76,9 @@ export function createOfficePrefab(
     roof.position.y = options.height + 0.36;
     roof.scale.set(options.width + 0.08, 0.08, options.depth + 0.08);
 
-    return resources.createPrefab(root, { role: 'volume', plinth, body, roof });
+    const windows = createBuildingWindows(root, resources, options);
+
+    return resources.createPrefab(root, { role: 'volume', plinth, body, roof, windows });
   } catch (error) {
     resources.discardRoot(root);
     throw error;

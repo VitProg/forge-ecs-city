@@ -1,6 +1,8 @@
 import type { Mesh3D } from '@pixi/3d';
+import type { BatchedMesh3D } from '@pixi/3d';
 import type { CityModelResources } from './resources';
 import type { CityPrefab } from './types';
+import { createBuildingWindows } from './building-windows';
 
 const FRAME_COLOR = 0xdad7c8;
 const INK_COLOR = 0x17211f;
@@ -26,6 +28,7 @@ export interface HousePrefabParts {
   readonly plinth: Mesh3D;
   readonly body: Mesh3D;
   readonly roof: Mesh3D;
+  readonly windows: BatchedMesh3D;
   readonly door?: Mesh3D;
 }
 
@@ -68,6 +71,8 @@ export function createHousePrefab(
     roof.position.y = options.height + 0.36;
     roof.scale.set(options.width + 0.08, 0.08, options.depth + 0.08);
 
+    const windows = createBuildingWindows(root, resources, options);
+
     let door: Mesh3D | undefined;
     if (options.door) {
       door = resources.createMesh(
@@ -85,6 +90,7 @@ export function createHousePrefab(
       plinth,
       body,
       roof,
+      windows,
       ...(door ? { door } : {}),
     });
   } catch (error) {

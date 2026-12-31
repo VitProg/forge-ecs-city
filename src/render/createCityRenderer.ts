@@ -1,12 +1,9 @@
 import {
-  BatchedMesh3D,
   Container3D,
   CubeGeometry,
   DirectionalLight,
-  Matrix4,
   Material3D,
   Mesh3D,
-  RenderPassBit,
   SphereGeometry,
   View3D,
 } from '@pixi/3d';
@@ -52,8 +49,6 @@ const PALETTE = {
   ink: 0x17211f,
   white: 0xf3efe4,
   line: 0x7bc7ad,
-  glass: 0x9ec5c8,
-  frame: 0xdad7c8,
   plant: 0x647f5b,
   plantLight: 0x84976a,
   soil: 0x7d9168,
@@ -131,12 +126,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   const selectionMeshes: Mesh3D[] = [];
   const selectedPathMeshes: Mesh3D[] = [];
   const selectedPathJoinMeshes: Mesh3D[] = [];
-  const windowTransforms: Array<{
-    position: { x: number; y: number; z: number };
-    scale: { x: number; y: number; z: number };
-    rotationY: number;
-  }> = [];
-  let windowBatch: BatchedMesh3D | undefined;
   let yaw = 0;
   let pitch = 0.38;
   let distance = 22;
@@ -285,124 +274,10 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     return addBox(key, color, { x: position.x, y, z: position.z }, scale, rotationY, castsShadow);
   };
 
-  const queueWindow = (
-    centerX: number,
-    centerZ: number,
-    localX: number,
-    y: number,
-    localZ: number,
-    scale: { x: number; y: number; z: number },
-    rotationY: number,
-  ): void => {
-    const position = localToWorld(centerX, centerZ, localX, localZ, rotationY);
-    windowTransforms.push({ position: { x: position.x, y, z: position.z }, scale, rotationY });
-  };
-
-  const addBuildingVolume = (
-    key: string,
-    centerX: number,
-    centerZ: number,
-    width: number,
-    depth: number,
-    height: number,
-    rotationY: number,
-    wallColor: number,
-    renderStructure = true,
-  ): void => {
-    if (renderStructure) {
-      addLocalBox(
-        `${key}-plinth`,
-        PALETTE.frame,
-        centerX,
-        centerZ,
-        0,
-        0.19,
-        0,
-        { x: width + 0.14, y: 0.3, z: depth + 0.14 },
-        rotationY,
-        true,
-      );
-      addLocalBox(
-        `${key}-body`,
-        wallColor,
-        centerX,
-        centerZ,
-        0,
-        0.32 + height / 2,
-        0,
-        { x: width, y: height, z: depth },
-        rotationY,
-        true,
-      );
-      addLocalBox(
-        `${key}-roof`,
-        PALETTE.ink,
-        centerX,
-        centerZ,
-        0,
-        height + 0.36,
-        0,
-        { x: width + 0.08, y: 0.08, z: depth + 0.08 },
-        rotationY,
-        true,
-      );
-    }
-
-    const floorCount = Math.max(1, Math.floor((height - 0.35) / 0.78));
-    const columns = Math.max(1, Math.min(3, Math.floor(width / 0.78)));
-    for (let floor = 0; floor < floorCount; floor += 1) {
-      const y = 0.58 + floor * 0.78;
-      for (let column = 0; column < columns; column += 1) {
-        const x = -width / 2 + ((column + 1) * width) / (columns + 1);
-        const z = -depth / 2 + ((column + 1) * depth) / (columns + 1);
-        queueWindow(
-          centerX,
-          centerZ,
-          x,
-          y,
-          depth / 2 + 0.035,
-          { x: 0.3, y: 0.4, z: 0.07 },
-          rotationY,
-        );
-        queueWindow(
-          centerX,
-          centerZ,
-          x,
-          y,
-          -depth / 2 - 0.035,
-          { x: 0.3, y: 0.4, z: 0.07 },
-          rotationY,
-        );
-        queueWindow(
-          centerX,
-          centerZ,
-          width / 2 + 0.035,
-          y,
-          z,
-          { x: 0.07, y: 0.4, z: 0.3 },
-          rotationY,
-        );
-        queueWindow(
-          centerX,
-          centerZ,
-          -width / 2 - 0.035,
-          y,
-          z,
-          { x: 0.07, y: 0.4, z: 0.3 },
-          rotationY,
-        );
-      }
-    }
-  };
-
   const renderMap = (map: CityMap): void => {
     if (cityMap === map) {
       return;
     }
-    windowBatch?.parent?.removeChild(windowBatch);
-    windowBatch?.destroy();
-    windowBatch = undefined;
-    windowTransforms.length = 0;
     cityMap = map;
     const activeKeys = new Set<string>();
     activeMapMeshKeys = activeKeys;
@@ -470,9 +345,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         true,
       );
     }
-    const facadeColors = [PALETTE.cream, PALETTE.coral, PALETTE.blue, PALETTE.yellow];
     const mergedSourceIds = new Set(map.blocks.flatMap((block) => block.mergedFrom ?? []));
-    for (const [index, block] of map.blocks.entries()) {
+    for (const block of map.blocks) {
       if (!block.mergedFrom?.length && mergedSourceIds.has(block.id)) {
         continue;
       }
@@ -482,7 +356,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const entrances = entranceIds
         .map((entranceId) => nodeById.get(entranceId))
         .filter((node) => node !== undefined);
-      const facadeColor = facadeColors[index % facadeColors.length] ?? PALETTE.cream;
       if (block.kind === 'park') {
         const park = createParkLayout(block.footprint.width, block.footprint.depth);
         addLocalBox(
@@ -538,84 +411,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             { x: 1.05, y: 0.42, z: 0.12 },
             rotationY,
             true,
-          );
-        }
-      } else if (block.kind === 'work') {
-        const towerHeight = 5.2 + ((index * 7) % 5) * 1.35;
-        const towerPosition = localToWorld(
-          block.center.x,
-          block.center.y,
-          index % 2 === 0 ? -0.45 : 0.4,
-          index % 3 === 0 ? 0.35 : -0.25,
-          block.rotationY,
-        );
-        addBuildingVolume(
-          `office-tower-${block.id}`,
-          towerPosition.x,
-          towerPosition.z,
-          1.95 + (index % 2) * 0.28,
-          2.05,
-          towerHeight,
-          block.rotationY,
-          facadeColor,
-          false,
-        );
-        const annex = localToWorld(block.center.x, block.center.y, 1.12, 1.12, block.rotationY);
-        addBuildingVolume(
-          `office-annex-${block.id}`,
-          annex.x,
-          annex.z,
-          1.25,
-          1.25,
-          2.1 + (index % 3) * 0.35,
-          block.rotationY,
-          PALETTE.blue,
-          false,
-        );
-      } else {
-        const houseALocal = { x: -0.78, z: -0.65 };
-        const houseA = localToWorld(
-          block.center.x,
-          block.center.y,
-          houseALocal.x,
-          houseALocal.z,
-          block.rotationY,
-        );
-        addBuildingVolume(
-          `house-a-${block.id}`,
-          houseA.x,
-          houseA.z,
-          1.72,
-          1.72,
-          2.3 + (index % 4) * 0.38,
-          block.rotationY,
-          facadeColor,
-          false,
-        );
-        const houseB = localToWorld(block.center.x, block.center.y, 0.78, 0.65, block.rotationY);
-        addBuildingVolume(
-          `house-b-${block.id}`,
-          houseB.x,
-          houseB.z,
-          1.42,
-          1.42,
-          1.8 + (index % 3) * 0.32,
-          block.rotationY,
-          PALETTE.cream,
-          false,
-        );
-        if (index % 3 === 0) {
-          const houseC = localToWorld(block.center.x, block.center.y, -0.72, 1.3, block.rotationY);
-          addBuildingVolume(
-            `house-c-${block.id}`,
-            houseC.x,
-            houseC.z,
-            1.12,
-            1.05,
-            1.65 + (index % 2) * 0.28,
-            block.rotationY,
-            PALETTE.coral,
-            false,
           );
         }
       }
@@ -699,32 +494,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       }
     }
 
-    if (windowTransforms.length > 0) {
-      windowBatch = new BatchedMesh3D({
-        size: windowTransforms.length,
-        label: 'City facade windows',
-      });
-      const glassMaterial = material(PALETTE.glass);
-      for (const [index, window] of windowTransforms.entries()) {
-        const transform = new Matrix4()
-          .makeRotationY(window.rotationY)
-          .scale(window.scale)
-          .setPosition(window.position);
-        windowBatch.setGeometryAt(index, BOX);
-        windowBatch.setMaterialAt(index, glassMaterial);
-        windowBatch.setMatrixAt(index, transform);
-        windowBatch.items[index]!.receiveShadow = false;
-        windowBatch.setPassesAt(index, RenderPassBit.OPAQUE);
-        windowBatch.invalidate(index);
-      }
-      view.root.addChild(windowBatch);
-      windowTransforms.length = 0;
-    }
     for (const [key, mesh] of meshes) {
       if (
-        key.startsWith('office-tower-') ||
-        key.startsWith('office-annex-') ||
-        key.startsWith('office-entry-') ||
         key.startsWith('stop-platform-') ||
         key.startsWith('stop-shelter-') ||
         key.startsWith('stop-bench-') ||
@@ -1132,7 +903,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       presentationResources.dispose();
       BOX.destroy();
       TREE_CROWN.destroy();
-      windowBatch?.destroy();
       app.destroy(true, { children: true });
     },
   };
