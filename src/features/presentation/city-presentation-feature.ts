@@ -116,7 +116,7 @@ function syncEntity(
 
   if (!view?.model) {
     if (!view) {
-      entity.set(CityPresentationView, { model: undefined });
+      entity.set(CityPresentationView, { model: undefined, appliedBodyColor: undefined });
       view = entity.ref(CityPresentationView);
     }
 
@@ -156,7 +156,7 @@ function syncStaticEntity(
   }
 
   if (!view) {
-    entity.set(CityPresentationView, { model: undefined });
+    entity.set(CityPresentationView, { model: undefined, appliedBodyColor: undefined });
     view = entity.ref(CityPresentationView);
   }
 
@@ -190,7 +190,7 @@ function syncStopEntity(
   }
 
   if (!view) {
-    entity.set(CityPresentationView, { model: undefined });
+    entity.set(CityPresentationView, { model: undefined, appliedBodyColor: undefined });
     view = entity.ref(CityPresentationView);
   }
 
@@ -364,6 +364,7 @@ function syncAppearance(
   model: CityPresentationModel,
   options: CityPresentationFeatureOptions,
 ): void {
+  const view = entity.ref(CityPresentationView);
   const selection = options.getSelection();
   const selected = selection?.kind === kind && selection.id === entity.id;
   const seed = options.getSeed();
@@ -374,6 +375,10 @@ function syncAppearance(
       : kind === 'bus'
         ? BUS_COLOR
         : carPaintColor(entity.id);
+  if (view.appliedBodyColor === bodyColor) {
+    return;
+  }
+
   const bodyMaterial: Material3D = options.resources.material({ color: bodyColor });
 
   if (kind === 'resident' && model.kind === 'resident') {
@@ -383,6 +388,7 @@ function syncAppearance(
       panel.material = bodyMaterial;
     }
   }
+  view.appliedBodyColor = bodyColor;
 }
 
 function interpolateAngle(from: number, to: number, alpha: number): number {

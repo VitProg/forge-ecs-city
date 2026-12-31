@@ -28,14 +28,15 @@ export type CityPresentationModel =
 /** Runtime reference to an actor's model; never shallow-copied with an entity. */
 export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
+  appliedBodyColor: number | undefined;
 }
 
 /** Releases an entity-owned model without touching renderer-shared geometry or materials. */
 export const CityPresentationView = component<CityPresentationViewData>(
-  () => ({ model: undefined }),
+  () => ({ model: undefined, appliedBodyColor: undefined }),
   {
     name: 'CityPresentationView',
-    clone: () => ({ model: undefined }),
+    clone: () => ({ model: undefined, appliedBodyColor: undefined }),
     onDelete(view) {
       view.model?.prefab.dispose();
       view.model = undefined;
