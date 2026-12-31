@@ -32,14 +32,16 @@ import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relati
 import { all, createWorld, type Entity, type FeatureDef, type World } from '@forge-ecs/core';
 import { createUtilityAI } from '@forge-ecs/utility-ai';
 import { createSpatialIndex } from '@forge-ecs/spatial';
+import { createCrowdResolver, CrowdBody } from '@forge-ecs/crowd';
+import type { CrowdCorridor, CrowdResolver } from '@forge-ecs/crowd';
 import {
   prepareCarPath,
   readCarPathProgress,
   type CarPathProgress,
 } from '../features/traffic/prepared-car-path';
 import {
-  createPedestrianCrowdIndex,
   PedestrianQueueSlots,
+  pedestrianCrowdBody,
   pedestrianRadius,
   pedestrianSeparation,
   queueSlotPosition,
@@ -333,11 +335,20 @@ export function* createCitySimulationGenerator(
     });
     const travelAI = createUtilityAI(ecs, ResidentDomain, -100);
     let runtimeTransferred = false;
+    let pedestrianCrowd: CrowdResolver | undefined;
 
     try {
       // The world is registered before generation starts. Updates run only after assembly.
       // Each runtime owns its temporary decisions; no state is shared between worlds.
       ecs.initialize();
+      pedestrianCrowd = createCrowdResolver(ecs, {
+        cellSize: 1.5,
+        maxBodyRadius: 0.22 / 1.5,
+        maxPersonalClearance: 0.08 / 1.5,
+      });
+      if (!pedestrianCrowd) {
+        throw new Error('Pedestrian crowd resolver was not created');
+      }
 
       const nodeEntities = new Map<string, SimEntity>();
       const nodesById = new Map(map.nodes.map((node) => [node.id, node]));
@@ -520,6 +531,10 @@ export function* createCitySimulationGenerator(
           .newEntity()
           .set(Position, { x: homePosition.x, y: homePosition.y })
           .set(PreviousPosition, { x: homePosition.x, y: homePosition.y })
+          .set(CrowdBody, {
+            ...pedestrianCrowdBody(pedestrianRadius(settings.seed, index)),
+            priority: 0,
+          })
           .set(TravelUtility, { walkScore: 0, busScore: 0 })
           .set(ResidentData, {
             currentNodeId: initialSpawn.currentNodeId,
@@ -760,8 +775,7 @@ export function* createCitySimulationGenerator(
         trafficPaths: new Map(),
         preparedTrafficPaths: new WeakMap(),
         exposedResidents: [],
-        crowdReady: false,
-        pedestrianCrowd: createPedestrianCrowdIndex(1.5),
+        pedestrianCrowd,
         waitWatchdog: createWaitWatchdog(30, 3),
         pedestrianQueueSlots: initialQueueSlots,
         crossingOccupancy: new Map(
@@ -809,6 +823,7 @@ export function* createCitySimulationGenerator(
       };
     } finally {
       if (!runtimeTransferred) {
+        pedestrianCrowd?.dispose();
         travelAI.dispose();
         spatial.dispose();
         ecs.dispose();
@@ -835,6 +850,7 @@ export function* createCitySimulationGenerator(
     } finally {
       previousContext.travelAI.dispose();
       previousContext.spatial.dispose();
+      previousContext.pedestrianCrowd.dispose();
       previousWorld.dispose();
     }
   };
@@ -938,6 +954,7 @@ export function* createCitySimulationGenerator(
           ecsWorldListeners.clear();
           context.travelAI.dispose();
           context.spatial.dispose();
+          context.pedestrianCrowd.dispose();
           world.dispose();
         }
       }
@@ -1043,23 +1060,21 @@ function moveResidents(
         Number(context.waitWatchdog.isRecovering(left.id)) || left.id - right.id,
   );
   context.exposedResidents.length = 0;
-  context.pedestrianCrowd.clear();
-  world.query(all(Position)).forEachColumns((ids, position) => {
-    const x = position.x;
-    const y = position.y;
-    for (const id of ids) {
-      const row = context.residentRows.get(id);
-      if (!row || row.data.stage === 'riding' || row.data.stage === 'inside-building') {
-        continue;
-      }
-      context.pedestrianCrowd.add({
-        id,
-        position: { x: x[id], y: y[id] },
-        radius: pedestrianRadius(context.runtime.seed, id),
-      });
+  for (const residentEntity of context.residentEntities) {
+    if (!residentEntity.isAlive) {
+      context.pedestrianCrowd.remove(residentEntity);
+      continue;
     }
-  });
-  context.crowdReady = true;
+    residentEntity.ref(CrowdBody).priority = context.waitWatchdog.isRecovering(residentEntity.id)
+      ? 1
+      : 0;
+    const stage = residentEntity.read(ResidentData).stage;
+    if (stage === 'riding' || stage === 'inside-building') {
+      context.pedestrianCrowd.remove(residentEntity);
+    } else {
+      context.pedestrianCrowd.update(residentEntity);
+    }
+  }
 
   for (const entity of residents) {
     const resident = entity.read(ResidentData);
@@ -1100,24 +1115,22 @@ function moveResidents(
     if (!slotPosition) {
       continue;
     }
-    const queueEnd = {
-      x: anchor.x - tangent.x * maxDistance,
-      y: anchor.y - tangent.y * maxDistance,
-    };
-    const resolvedSlot = context.pedestrianCrowd.resolve({
-      id: entity.id,
-      from: anchor,
-      to: queueEnd,
-      desiredPosition: slotPosition,
-      // Queue corridors point backwards; keep the waiting line on its outgoing side.
-      laneOffset: -0.28,
-      recovering: context.waitWatchdog.isRecovering(entity.id),
-      radius,
-      corridorHalfWidth: 0.72,
-      maxMoveDistance: context.runtime.residentWalkSpeed * resident.speedMultiplier * dt,
-      seed: context.runtime.seed,
-    });
     const position = entity.ref(Position);
+    const maxMoveDistance = context.runtime.residentWalkSpeed * resident.speedMultiplier * dt;
+    const queueMovement = boundedMovement(position, slotPosition, maxMoveDistance);
+    const resolvedSlot = resolvePedestrianMovement(
+      context,
+      entity,
+      queueMovement,
+      {
+        origin: anchor,
+        tangent: { x: -tangent.x, y: -tangent.y },
+        halfWidth: 0.72,
+        maxLateralAdjustment: Math.min(0.1, maxMoveDistance),
+        preferredSide: 1,
+      },
+      context.waitWatchdog.isRecovering(entity.id),
+    );
     const queueMoveX = resolvedSlot.x - position.x;
     const queueMoveY = resolvedSlot.y - position.y;
     position.x = resolvedSlot.x;
@@ -1128,7 +1141,8 @@ function moveResidents(
         y: queueMoveY,
       });
     }
-    context.pedestrianCrowd.update(entity.id, resolvedSlot);
+    context.pedestrianCrowd.update(entity);
+    context.spatial.update(entity);
   }
 
   for (const entity of residents) {
@@ -1262,22 +1276,34 @@ function moveResidents(
       segmentLength,
       currentAlong + context.runtime.residentWalkSpeed * resident.speedMultiplier * dt,
     );
-    const desiredPosition = {
-      x: fromNode.position.x + direction.x * desiredAlong,
-      y: fromNode.position.y + direction.y * desiredAlong,
+    const maximumMove = context.runtime.residentWalkSpeed * resident.speedMultiplier * dt;
+    const normal = { x: -direction.y, y: direction.x };
+    const currentLateral =
+      (position.x - fromNode.position.x) * normal.x + (position.y - fromNode.position.y) * normal.y;
+    const lateralLimit = Math.min(0.1, maximumMove);
+    const lateralMove = clamp(0.28 - currentLateral, -lateralLimit, lateralLimit);
+    const forwardMove = Math.min(
+      desiredAlong - currentAlong,
+      Math.sqrt(Math.max(0, maximumMove * maximumMove - lateralMove * lateralMove)),
+    );
+    const desiredMovement = {
+      x: direction.x * forwardMove + normal.x * lateralMove,
+      y: direction.y * forwardMove + normal.y * lateralMove,
     };
-    const radius = pedestrianRadius(context.runtime.seed, entity.id);
-    const resolved = context.pedestrianCrowd.resolve({
-      id: entity.id,
-      from: fromNode.position,
-      to: nextNode.position,
-      desiredPosition,
-      recovering: context.waitWatchdog.isRecovering(entity.id),
-      radius,
-      corridorHalfWidth: 0.72,
-      maxMoveDistance: context.runtime.residentWalkSpeed * resident.speedMultiplier * dt,
-      seed: context.runtime.seed,
-    });
+    const resolved = resolvePedestrianMovement(
+      context,
+      entity,
+      desiredMovement,
+      {
+        origin: fromNode.position,
+        tangent: direction,
+        halfWidth: 0.72,
+        maxLateralAdjustment: lateralLimit,
+      },
+      context.waitWatchdog.isRecovering(entity.id),
+      direction,
+      maximumMove,
+    );
     const previousPosition = { x: position.x, y: position.y };
     position.x = resolved.x;
     position.y = resolved.y;
@@ -1286,7 +1312,8 @@ function moveResidents(
     if (Math.hypot(displacementX, displacementY) > 0.0001) {
       resident.rotationY = rotationYFromPlanarDirection({ x: displacementX, y: displacementY });
     }
-    context.pedestrianCrowd.update(entity.id, resolved);
+    context.pedestrianCrowd.update(entity);
+    context.spatial.update(entity);
     const resolvedAlong =
       (resolved.x - fromNode.position.x) * direction.x +
       (resolved.y - fromNode.position.y) * direction.y;
@@ -1324,6 +1351,7 @@ function moveResidents(
           resident.arrivalDelay = 2.5;
         } else {
           resident.stage = 'inside-building';
+          context.pedestrianCrowd.remove(entity);
           const building = map.blocks.find(
             (block) =>
               block.kind !== 'park' &&
@@ -1347,6 +1375,55 @@ function moveResidents(
       }
     }
   }
+}
+
+/** Resolves one bounded step through Crowd while leaving position ownership in City. */
+function resolvePedestrianMovement(
+  context: SimulationContext,
+  entity: SimEntity,
+  desiredMovement: Point2,
+  corridor: CrowdCorridor,
+  recovering: boolean,
+  recoveryDirection?: Point2,
+  maximumMove = Math.hypot(desiredMovement.x, desiredMovement.y),
+): Point2 {
+  const request = {
+    desiredMovement,
+    maxLateralAdjustment: corridor.maxLateralAdjustment,
+    corridor,
+  };
+  const resolved = context.pedestrianCrowd.resolve(entity, request);
+  let movement = resolved.movement;
+
+  if (recovering && resolved.blockedReason === 'neighbor' && recoveryDirection && maximumMove > 0) {
+    const retreat = context.pedestrianCrowd.resolve(entity, {
+      ...request,
+      desiredMovement: {
+        x: -recoveryDirection.x * maximumMove,
+        y: -recoveryDirection.y * maximumMove,
+      },
+    });
+    if (retreat.blockedReason === 'none') {
+      movement = retreat.movement;
+    }
+  }
+
+  const position = entity.read(Position);
+  return { x: position.x + movement.x, y: position.y + movement.y };
+}
+
+/** Caps a displacement vector at the current simulation step's movement budget. */
+function boundedMovement(from: Point2, to: Point2, maximumDistance: number): Point2 {
+  const x = to.x - from.x;
+  const y = to.y - from.y;
+  const length = Math.hypot(x, y);
+  const scale = length > maximumDistance && length > 0 ? maximumDistance / length : 1;
+  return { x: x * scale, y: y * scale };
+}
+
+/** Clamps a scalar to an inclusive interval. */
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.max(minimum, Math.min(maximum, value));
 }
 
 /** Moves buses along the directed four-stop loop. */
@@ -2557,15 +2634,9 @@ function findSafeWalkExitPosition(
         x: entrance.position.x + (next.position.x - entrance.position.x) * fraction,
         y: entrance.position.y + (next.position.y - entrance.position.y) * fraction,
       };
-      const nearbyResidents = context.crowdReady
-        ? context.pedestrianCrowd
-            .queryCandidates(candidate, radius + 0.3)
-            .flatMap((member) => {
-              const other = context.residentRows.get(member.id)?.entity;
-              return other ? [other] : [];
-            })
-            .concat(context.exposedResidents)
-        : context.residentEntities;
+      const nearbyResidents = context.spatial
+        .queryRadius(candidate, radius + 0.35)
+        .concat(context.exposedResidents);
       const hasClearance = nearbyResidents.every((other) => {
         if (
           !other.isAlive ||

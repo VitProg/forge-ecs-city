@@ -6,6 +6,7 @@ import type { SimulationContext } from '../contracts/context';
 import { ResidentData } from './components/resident-data';
 import { TravelUtility } from './components/travel-utility';
 import { ResidentTag } from './tags/resident-tag';
+import { registerCrowdTypes } from '@forge-ecs/crowd';
 
 /** Dependencies for pedestrian update systems in one simulation world. */
 export interface PedestriansFeatureOptions {
@@ -24,6 +25,7 @@ export interface PedestriansFeatureOptions {
 export function createPedestriansFeature(options: PedestriansFeatureOptions) {
   return createFeature({
     registerTypes(ecs): void {
+      registerCrowdTypes(ecs);
       ecs.types.component(TravelUtility).component(ResidentData).tag(ResidentTag);
     },
     registerSystems(ecs): void {

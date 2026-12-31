@@ -183,6 +183,10 @@ Shared movement владеет `Position`/`PreviousPosition` и `Rotation`/`Prev
 
 B4: автобусы используют `preparePath`, `followPath` и `advancePath` из опубликованного `@forge-ecs/path-following`. Ограничения на перекрёстках, crosswalk, движение за лидером и автобусный маршрут сохранены; `BusData.edgeProgress` обновляется из общего path distance. Логика dwell на остановках и обработка пассажиров остались без изменений. Scoped typecheck прошёл. Поведенческие тесты после этого шага не запускались.
 
+B5: пешеходы используют опубликованный `@forge-ecs/crowd` поверх общего spatial index. Удалён локальный hash и resolver, сохранены seeded body size, плотность, очередь, коридоры, боковое смещение и 30-секундный watchdog. Resolver обновляется инкрементально, поэтому история выбранной стороны не сбрасывается каждый тик. Scoped pedestrian regression 5/5, ESLint, Prettier и frozen registry lockfile прошли. Typecheck пока блокирован тремя ошибками параллельных presentation-правок в `city-presentation-feature.ts` (инициализация `appliedBodyColor`); ошибок City crowd integration после исправления не осталось.
+
+Файлы B5: `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `src/features/contracts/context.ts`, `src/features/pedestrians/pedestrians-feature.ts`, `src/simulation/city-simulation.ts`, `src/simulation/pedestrian-crowd.ts`, `src/simulation/pedestrian-crowd.test.ts`, `docs/ECS_PIXI_PROGRESS.ru.md`.
+
 ## Подключение опубликованного movement
 
 Movement 0.1.0 опубликован в npm и установлен в City через registry. Все импорты Position/PreviousPosition используют общий пакет, локальные определения удалены. Существующий порядок history system сохранён. Registry lockfile не содержит file/link-зависимостей; проверка типов и адресная проверка детерминированности прошли. Spatial 0.2.0 также опубликован, но City пока остаётся на 0.1.0 до отдельного шага интеграции.

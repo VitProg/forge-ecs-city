@@ -1,10 +1,10 @@
 import type { Entity } from '@forge-ecs/core';
 import type { UtilityAiController } from '@forge-ecs/utility-ai';
 import type { SpatialIndex } from '@forge-ecs/spatial';
+import type { CrowdResolver } from '@forge-ecs/crowd';
 import type { CityMap, Point2, RenderEntityKind, VehicleWaitReason } from '../../shared/contracts';
 import type { RuntimeConfig } from '../../app/config';
 import type { PedestrianQueueSlots } from '../../simulation/pedestrian-crowd';
-import type { PedestrianCrowdIndex } from '../../simulation/pedestrian-crowd';
 import type { WaitWatchdog } from '../../simulation/wait-watchdog';
 import type { createWalkingRouteIndex } from '../../simulation/walking-route-index';
 import type { PreparedTrafficPath } from '../../simulation/traffic-policy';
@@ -48,8 +48,7 @@ export interface SimulationContext {
   readonly trafficPaths: Map<number, readonly Point2[]>;
   readonly preparedTrafficPaths: WeakMap<readonly Point2[], PreparedTrafficPath>;
   readonly exposedResidents: Entity[];
-  crowdReady: boolean;
-  readonly pedestrianCrowd: PedestrianCrowdIndex;
+  readonly pedestrianCrowd: CrowdResolver;
   readonly waitWatchdog: WaitWatchdog;
   readonly pedestrianQueueSlots: PedestrianQueueSlots;
   readonly walkEdgesByPair: ReadonlyMap<string, CityMap['edges'][number]>;
