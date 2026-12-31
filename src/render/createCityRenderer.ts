@@ -13,7 +13,7 @@ import type { FeatureDef } from '@forge-ecs/core';
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
-import { outerSidewalkCornerSegments, roadJunctions } from './road-layout';
+import { outerSidewalkCornerSegments } from './road-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
@@ -32,7 +32,6 @@ import type {
 } from '../shared/contracts';
 
 const PALETTE = {
-  asphalt: 0x303a39,
   sidewalk: 0x9b9e8e,
   grass: 0x69836d,
   cream: 0xe9dfc8,
@@ -281,16 +280,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       );
     }
 
-    for (const junction of roadJunctions(map)) {
-      addBox(
-        `road-junction-${junction.node.id}`,
-        PALETTE.asphalt,
-        { x: junction.node.position.x, y: -0.06, z: junction.node.position.y },
-        { x: 2.6, y: 0.12, z: 2.6 },
-        0,
-        true,
-      );
-    }
     const mergedSourceIds = new Set(map.blocks.flatMap((block) => block.mergedFrom ?? []));
     for (const block of map.blocks) {
       if (!block.mergedFrom?.length && mergedSourceIds.has(block.id)) {

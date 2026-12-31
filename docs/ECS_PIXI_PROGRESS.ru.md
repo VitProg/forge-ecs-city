@@ -206,11 +206,13 @@ B7 source slice: City dynamic actor presentation использует общий
 
 B6 crosswalk: каждому существующему `CrosswalkRecord` соответствует одна ECS visual entity с prefab root, содержащим все zebra stripe meshes. Отдельных entities для полос нет; исходный count, spacing, ширина, высота, толщина, direction и stripe rotation сохранены. Создание root учитывает лимит 32 static roots за render pass. Layout/prefab geometry tests 2/2 и ECS entity-count regression 1/1 прошли; typecheck и diff-check прошли.
 
+B6 junction fill: `CityRoadJunctionVisual` добавляется на уже существующую `NodeData` entity каждой точки из `roadJunctions(map)`. Один prefab root содержит квадратный fill 2.6×0.12×2.6 на прежней высоте и цвете; дублирующих node entities или mesh entities нет. Renderer loop junction fills удалён, внешний sidewalk corner loop сохранён. Layout/prefab geometry checks 2/2, live entity-count regression 1/1, typecheck и diff-check прошли.
+
 ## Аудит остатка City после B3/B4/B5 и DevTools
 
 Закрыто: общий path executor обслуживает автомобили и автобусы; локальный пешеходный hash заменён общим crowd/spatial; City DevTools подключён к живому миру с reset/dispose lifecycle и opt-in capture. Core, movement, path-following, spatial, crowd, Pixi3D и DevTools используются как npm dependencies. B6 остаётся частичным: per-edge surfaces, centerlines, buildings/windows, parks и crosswalk stripes ECS-owned. B8 продолжается, B9 и финальная актуализация D1–D6 открыты.
 
-Статические данные частично уже в ECS: `CityStaticVisual` описывает дома, офисные объёмы (включая окна), деревья и фонари, `CityStopVisual` привязан к сущности узла остановки, `CityRoadSurfaceVisual` описывает asphalt, centerline и обе sidewalk полосы на уникальных road edges, `CityParkVisual` владеет одним prefab root на парк, а `CityCrosswalkVisual` — одним grouped prefab на существующий crosswalk record. В `src/render/createCityRenderer.ts` остаются ground, внешние sidewalk corners, junction surfaces, входные/внутриквартальные дорожки и park entrance markers. Эти элементы всё ещё renderer-owned.
+Статические данные частично уже в ECS: `CityStaticVisual` описывает дома, офисные объёмы (включая окна), деревья и фонари, `CityStopVisual` привязан к сущности узла остановки, `CityRoadSurfaceVisual` описывает asphalt, centerline и обе sidewalk полосы на уникальных road edges, `CityParkVisual` владеет одним prefab root на парк, `CityCrosswalkVisual` — одним grouped prefab на существующий crosswalk record, а `CityRoadJunctionVisual` использует существующую road-node entity. После этих срезов точный остаток геометрии внутри `renderMap` — ground plane, внешние sidewalk corner segments, entrance path segments, block path segments и park entrance markers. Stop shelter/platform meshes обслуживаются отдельной stop rendering path вне `renderMap`.
 
 Общий `@forge-ecs/pixi-3d` установлен из registry и подключён к City через B7. Кадровая копия остаётся: `CitySimulation.readFrame()` собирает динамические `RenderEntityRecord[]` для renderer, а `src/main.ts` передаёт `CityRenderFrame` в renderer и UI. Cache переиспользует snapshot на том же tick/selection, но не убирает per-tick record copies. B8 остаётся открытым после узкого `selectedDebug` cleanup.
 
@@ -218,7 +220,7 @@ B8 readFrame slice: `createSelectedDebug` теперь читает выбран
 
 B6 centerline slice: жёлтая осевая разметка теперь создаётся как child mesh внутри уже существующего ECS-owned asphalt road-surface prefab. Длина, цвет, высота, толщина, ширина и ориентация сохранены, дополнительных ECS entities на сегмент или разметку нет. Renderer больше не создаёт отдельные centerline roots. Scoped typecheck, ESLint, Prettier, diff-check и road-markings regression 2/2 прошли.
 
-Следующий малый B6 static/time-slice результат — использовать существующие `NodeData` ECS entities road junctions и навесить на них `CityRoadJunctionVisual` для grouped junction fill prefab. Не создавать дубль-сущность на junction; не включать внешние sidewalk corners и access paths. Проверка должна сравнить fills с текущим `roadJunctions` layout и подтвердить один owner на road node. Остаток B6 после этого slice: ground, external sidewalk corners, entrance/block paths и park entrance markers. B9 и A5/D1–D6 остаются открытыми.
+Оставшийся конечный набор `renderMap` категорий записан выше. Park marker и две access-path категории привязаны к block/entrance owners; ground и внешние sidewalk corners остаются отдельным global/perimeter shape. Следующий B6 planning шаг должен решить ownership этих конкретных групп и отметить оставшееся renderer-owned после каждого scoped migration, без переименования уже закрытых категорий. B9 и A5/D1–D6 остаются открытыми.
 
 ## Подключение опубликованного movement
 

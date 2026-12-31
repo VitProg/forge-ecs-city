@@ -7,6 +7,7 @@ import type {
   ParkPrefabParts,
   ResidentPrefabParts,
   RoadSurfacePrefab,
+  RoadJunctionPrefabParts,
   ShelterPrefabParts,
   StreetlightPrefabParts,
   TreePrefabParts,
@@ -23,6 +24,7 @@ export type CityPresentationKind =
   | 'tree'
   | 'park'
   | 'crosswalk'
+  | 'road-junction'
   | 'stop'
   | 'streetlight';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
@@ -36,6 +38,7 @@ export type CityPresentationModel =
   | { readonly kind: 'tree'; readonly prefab: CityPrefab<TreePrefabParts> }
   | { readonly kind: 'park'; readonly prefab: CityPrefab<ParkPrefabParts> }
   | { readonly kind: 'crosswalk'; readonly prefab: CityPrefab<CrosswalkPrefabParts> }
+  | { readonly kind: 'road-junction'; readonly prefab: CityPrefab<RoadJunctionPrefabParts> }
   | { readonly kind: 'stop'; readonly prefab: CityPrefab<ShelterPrefabParts> }
   | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
   | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };

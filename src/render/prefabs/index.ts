@@ -18,6 +18,8 @@ export { createParkPrefab } from './park';
 export type { ParkPrefab, ParkPrefabParts } from './park';
 export { createCrosswalkPrefab } from './crosswalk';
 export type { CrosswalkPrefab, CrosswalkPrefabParts } from './crosswalk';
+export { createRoadJunctionPrefab } from './road-junction';
+export type { RoadJunctionPrefab, RoadJunctionPrefabParts } from './road-junction';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

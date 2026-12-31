@@ -24,10 +24,12 @@ import { CityStopVisual } from '../features/city-map/components/city-stop-visual
 import { CityRoadSurfaceVisual } from '../features/city-map/components/road-surface-visual';
 import { CityParkVisual } from '../features/city-map/components/park-visual';
 import { CityCrosswalkVisual } from '../features/city-map/components/crosswalk-visual';
+import { CityRoadJunctionVisual } from '../features/city-map/components/road-junction-visual';
 import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 import { createCityRoadSurfaceLayout } from '../features/city-map/road-surface-layout';
 import { createCityParkVisualLayout } from '../features/city-map/park-visual-layout';
 import { createCityCrosswalkVisualLayout } from '../features/city-map/crosswalk-visual-layout';
+import { createCityRoadJunctionVisualLayout } from '../features/city-map/road-junction-visual-layout';
 import { ResidentData } from '../features/pedestrians/components/resident-data';
 import { TravelUtility } from '../features/pedestrians/components/travel-utility';
 import { ResidentTag } from '../features/pedestrians/tags/resident-tag';
@@ -425,6 +427,14 @@ export function* createCitySimulationGenerator(
           .set(Position, { x: descriptor.position.x, y: descriptor.position.y })
           .set(CityCrosswalkVisual, descriptor.visual);
         yield* recordBuildOperation(progress, 'crosswalk-visual-entities');
+      }
+
+      for (const descriptor of createCityRoadJunctionVisualLayout(map)) {
+        const entity = nodeEntities.get(descriptor.visual.nodeId);
+        if (entity) {
+          entity.set(CityRoadJunctionVisual, descriptor.visual);
+        }
+        yield* recordBuildOperation(progress, 'road-junction-visuals');
       }
 
       for (const stop of map.stops) {
