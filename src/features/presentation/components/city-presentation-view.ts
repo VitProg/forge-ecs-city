@@ -1,5 +1,7 @@
 import { component } from '@forge-ecs/core';
 import type { BaseMaterial3D, Mesh3D } from '@pixi/3d';
+import { restoreStaticSelectionTint } from '../static-selection-visuals';
+import type { StaticSelectionTintState } from '../static-selection-visuals';
 import type {
   CityPrefab,
   CrosswalkPrefabParts,
@@ -54,8 +56,8 @@ export type CityPresentationModel =
 /** Runtime model and owner-local selection overlay for one City view entity. */
 export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
-  selectionOutline?: readonly Mesh3D[];
-  selectionOutlineEnabled?: boolean;
+  selectionMeshes?: readonly Mesh3D[];
+  selectionTintMaterials?: StaticSelectionTintState;
   appliedBodyColor: number | undefined;
   bridgeOwned: boolean;
   bridgeReady: boolean;
@@ -70,8 +72,8 @@ export interface CityPresentationViewData {
 export const CityPresentationView = component<CityPresentationViewData>(
   () => ({
     model: undefined,
-    selectionOutline: undefined,
-    selectionOutlineEnabled: false,
+    selectionMeshes: undefined,
+    selectionTintMaterials: undefined,
     appliedBodyColor: undefined,
     bridgeOwned: false,
     bridgeReady: false,
@@ -80,19 +82,22 @@ export const CityPresentationView = component<CityPresentationViewData>(
     name: 'CityPresentationView',
     clone: () => ({
       model: undefined,
-      selectionOutline: undefined,
-      selectionOutlineEnabled: false,
+      selectionMeshes: undefined,
+      selectionTintMaterials: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
       bridgeReady: false,
     }),
     onDelete(view) {
+      if (view.selectionTintMaterials) {
+        restoreStaticSelectionTint(view.selectionTintMaterials);
+        view.selectionTintMaterials = undefined;
+      }
       if (!view.bridgeOwned) {
         view.model?.prefab.dispose();
       }
       view.model = undefined;
-      view.selectionOutline = undefined;
-      view.selectionOutlineEnabled = false;
+      view.selectionMeshes = undefined;
       view.residentFadeMaterials?.copies.forEach((material) => material.destroy());
       view.residentFadeMaterials = undefined;
       view.bridgeOwned = false;

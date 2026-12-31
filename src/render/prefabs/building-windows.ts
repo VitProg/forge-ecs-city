@@ -17,6 +17,12 @@ export interface BuildingWindowPlacement {
   readonly scale: { readonly x: number; readonly y: number; readonly z: number };
 }
 
+/** Batch and shared source material for one building's owner-local window slots. */
+export interface BuildingWindows {
+  readonly batch: BatchedMesh3D;
+  readonly material: ReturnType<CityModelResources['material']>;
+}
+
 /** Computes the same facade window placements previously collected by the renderer. */
 export function createBuildingWindowLayout(
   options: BuildingWindowOptions,
@@ -53,7 +59,7 @@ export function createBuildingWindows(
   root: Container3D,
   resources: CityModelResources,
   options: BuildingWindowOptions,
-): BatchedMesh3D {
+): BuildingWindows {
   const placements = createBuildingWindowLayout(options);
   const batch = new BatchedMesh3D({
     size: placements.length,
@@ -66,7 +72,7 @@ export function createBuildingWindows(
       addWindow(batch, resources, material, index, placement.position, placement.scale);
     }
     root.addChild(batch);
-    return batch;
+    return { batch, material };
   } catch (error) {
     batch.destroy();
     throw error;

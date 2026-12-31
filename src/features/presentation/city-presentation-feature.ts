@@ -53,7 +53,11 @@ import type { CityGroundVisualData } from '../city-map/components/ground-visual'
 import { CityEntranceVisual } from '../city-map/components/entrance-visual';
 import type { CityEntranceVisualData } from '../city-map/components/entrance-visual';
 import { NodeData } from '../city-map/components/node-data';
-import { getStaticSelectionMeshes } from './static-selection-outline';
+import {
+  applyStaticSelectionTint,
+  getStaticSelectionMeshes,
+  restoreStaticSelectionTint,
+} from './static-selection-visuals';
 import {
   createBusPrefab,
   createCarPrefab,
@@ -386,7 +390,7 @@ export function createCityPresentationFeature(
           markStaticRootReady(entity);
         });
         ecs.query(all(CityPresentationView)).forEach((entity) => {
-          syncStaticSelectionOutline(entity, options);
+          syncStaticSelectionVisuals(entity, options);
         });
 
         const pendingRoots = Math.max(0, staticRootTotal - staticRootsReady);
@@ -980,7 +984,7 @@ function syncStopPose(
   }
 }
 
-function syncStaticSelectionOutline(entity: Entity, options: CityPresentationFeatureOptions): void {
+function syncStaticSelectionVisuals(entity: Entity, options: CityPresentationFeatureOptions): void {
   const view = entity.ref(CityPresentationView);
   const model = view.model;
   if (
@@ -993,20 +997,20 @@ function syncStaticSelectionOutline(entity: Entity, options: CityPresentationFea
     return;
   }
 
-  if (!view.selectionOutline) {
-    view.selectionOutline = getStaticSelectionMeshes(model.prefab.root);
-  }
+  view.selectionMeshes ??= getStaticSelectionMeshes(model.prefab.root);
   const selected = options.getSelection();
   const isSelected = selected?.kind === model.kind && selected.id === entity.id;
-  if (view.selectionOutlineEnabled !== isSelected) {
-    for (const mesh of view.selectionOutline) {
-      if (isSelected) {
-        mesh.enablePass('outline');
-      } else {
-        mesh.disablePass('outline');
-      }
-    }
-    view.selectionOutlineEnabled = isSelected;
+  if (isSelected && !view.selectionTintMaterials) {
+    const batchTargets =
+      model.kind === 'house'
+        ? [model.prefab.parts.windows]
+        : model.kind === 'office' && model.prefab.parts.role === 'volume'
+          ? [model.prefab.parts.windows]
+          : [];
+    view.selectionTintMaterials = applyStaticSelectionTint(view.selectionMeshes, batchTargets);
+  } else if (!isSelected && view.selectionTintMaterials) {
+    restoreStaticSelectionTint(view.selectionTintMaterials);
+    view.selectionTintMaterials = undefined;
   }
 }
 

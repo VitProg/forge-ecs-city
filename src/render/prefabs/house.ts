@@ -1,8 +1,8 @@
 import type { Mesh3D } from '@pixi/3d';
-import type { BatchedMesh3D } from '@pixi/3d';
 import type { CityModelResources } from './resources';
 import type { CityPrefab } from './types';
 import { createBuildingWindows } from './building-windows';
+import type { BuildingWindows } from './building-windows';
 
 const FRAME_COLOR = 0xdad7c8;
 const INK_COLOR = 0x17211f;
@@ -28,7 +28,7 @@ export interface HousePrefabParts {
   readonly plinth: Mesh3D;
   readonly body: Mesh3D;
   readonly roof: Mesh3D;
-  readonly windows: BatchedMesh3D;
+  readonly windows: BuildingWindows;
   readonly door?: Mesh3D;
 }
 

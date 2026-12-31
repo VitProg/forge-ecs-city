@@ -50,23 +50,38 @@ describe('City presentation readiness', () => {
 
     let target: Entity | undefined;
     world?.query(all(CityPresentationView)).forEachEntityComponents((entity, view) => {
-      if (view.model?.kind === 'road-surface') {
+      if (view.model?.kind === 'house') {
         target = entity;
       }
     });
     expect(target).toBeDefined();
-    const outline = target!.read(CityPresentationView).selectionOutline;
-    expect(outline?.length).toBeGreaterThan(0);
-    const enablePass = vi.spyOn(outline![0]!, 'enablePass');
-    const disablePass = vi.spyOn(outline![0]!, 'disablePass');
+    const targetView = target!.read(CityPresentationView);
+    const meshes = targetView.selectionMeshes;
+    expect(meshes?.length).toBeGreaterThan(0);
+    const originalMaterial = meshes![0]!.material;
+    const originalBaseColor = originalMaterial.baseColor;
+    const model = targetView.model;
+    expect(model?.kind).toBe('house');
+    const windows = model?.kind === 'house' ? model.prefab.parts.windows : undefined;
+    expect(windows).toBeDefined();
+    const setWindowMaterial = vi.spyOn(windows!.batch, 'setMaterialAt');
 
     world?.sendEvent(Pixi3DSelectionRequest, { target: target!.gid });
     simulation.readFrame();
-    expect(enablePass).toHaveBeenCalledWith('outline');
+    expect(meshes![0]!.material).not.toBe(originalMaterial);
+    expect(meshes![0]!.material.baseColor).not.toBe(originalBaseColor);
+    expect(meshes![0]!.material.alpha).toBe(originalMaterial.alpha);
+    expect(setWindowMaterial).toHaveBeenCalledTimes(windows!.batch.size);
+    const windowTint =
+      target!.read(CityPresentationView).selectionTintMaterials?.batchBindings[0]?.tinted;
+    expect(windowTint).toBeDefined();
+    const destroyWindowTint = vi.spyOn(windowTint!, 'destroy');
 
     world?.sendEvent(Pixi3DSelectionClearRequest, {});
     simulation.readFrame();
-    expect(disablePass).toHaveBeenCalledWith('outline');
+    expect(meshes![0]!.material).toBe(originalMaterial);
+    expect(setWindowMaterial).toHaveBeenCalledTimes(windows!.batch.size * 2);
+    expect(destroyWindowTint).toHaveBeenCalledOnce();
 
     simulation.dispose();
     presentation.dispose();
