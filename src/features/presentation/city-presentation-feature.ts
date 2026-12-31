@@ -19,6 +19,7 @@ import {
   createOfficePrefab,
   createResidentPrefab,
   createShelterPrefab,
+  createStreetlightPrefab,
   createTreePrefab,
 } from '../../render/prefabs';
 import type {
@@ -244,6 +245,10 @@ function createStaticModel(
     };
   }
 
+  if (visual.kind === 'streetlight') {
+    return { kind: 'streetlight', prefab: createStreetlightPrefab(options.resources) };
+  }
+
   const door =
     visual.doorX !== undefined && visual.doorZ !== undefined
       ? {
@@ -268,7 +273,13 @@ function createStaticModel(
 function syncStaticPose(entity: Entity): void {
   const model = entity.tryGet(CityPresentationView)?.model;
 
-  if (!model || (model.kind !== 'house' && model.kind !== 'office' && model.kind !== 'tree')) {
+  if (
+    !model ||
+    (model.kind !== 'house' &&
+      model.kind !== 'office' &&
+      model.kind !== 'tree' &&
+      model.kind !== 'streetlight')
+  ) {
     return;
   }
 
@@ -276,7 +287,9 @@ function syncStaticPose(entity: Entity): void {
   const visual = entity.read(CityStaticVisual);
   model.prefab.root.position.set(position.x, 0, position.y);
   model.prefab.root.rotation.y =
-    visual.kind === 'house' || visual.kind === 'office' ? visual.rotationY : 0;
+    visual.kind === 'house' || visual.kind === 'office' || visual.kind === 'streetlight'
+      ? visual.rotationY
+      : 0;
   model.prefab.root.visible = true;
 }
 

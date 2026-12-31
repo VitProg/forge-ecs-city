@@ -1,5 +1,6 @@
 import type { CityMap, Point2 } from '../../shared/contracts';
 import { createParkLayout } from '../../render/park-layout';
+import { streetlightLayout } from '../../render/streetlight-layout';
 import type { CityStaticVisualData } from './components/static-visual-data';
 
 export interface CityStaticVisualDescriptor {
@@ -148,6 +149,18 @@ export function createCityStaticVisualLayout(map: CityMap): CityStaticVisualDesc
       }
     }
   });
+
+  for (const lamp of streetlightLayout(map)) {
+    descriptors.push({
+      position: lamp.position,
+      visual: {
+        kind: 'streetlight',
+        roadEdgeId: lamp.roadEdgeId,
+        endpoint: lamp.endpoint,
+        rotationY: lamp.rotationY,
+      },
+    });
+  }
 
   return descriptors;
 }

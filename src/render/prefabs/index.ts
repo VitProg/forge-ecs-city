@@ -10,6 +10,8 @@ export { createTreePrefab } from './tree';
 export type { TreePrefabParts } from './tree';
 export { createShelterPrefab } from './shelter';
 export type { ShelterPrefabParts } from './shelter';
+export { createStreetlightPrefab } from './streetlight';
+export type { StreetlightPrefabParts } from './streetlight';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

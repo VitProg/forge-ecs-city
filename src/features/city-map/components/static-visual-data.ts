@@ -28,9 +28,15 @@ export type CityStaticVisualData =
       readonly kind: 'tree';
       readonly blockId: string;
       readonly scale: number;
+    }
+  | {
+      readonly kind: 'streetlight';
+      readonly roadEdgeId: string;
+      readonly endpoint: 'from' | 'to';
+      readonly rotationY: number;
     };
 
-/** Static house/office/tree identity and prefab parameters associated with a map block. */
+/** Static visual identity and prefab parameters associated with map entities. */
 export const CityStaticVisual = component<CityStaticVisualData>(
   () => ({
     kind: 'tree',

@@ -30,7 +30,6 @@ import {
 } from './road-layout';
 import { createParkLayout } from './park-layout';
 import { segmentWorldTransform } from './segment-transform';
-import { streetlightArmWorldPoint, streetlightLayout } from './streetlight-layout';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
 import type { CityPresentationSelection } from '../features/presentation/city-presentation-feature';
@@ -401,33 +400,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     }
   };
 
-  const addStreetLamp = (key: string, x: number, z: number, rotationY = 0): void => {
-    addBox(
-      `${key}-pole`,
-      PALETTE.ink,
-      { x, y: 1.22, z },
-      { x: 0.08, y: 2.44, z: 0.08 },
-      rotationY,
-      true,
-    );
-    const top = streetlightArmWorldPoint({ x, y: z }, rotationY);
-    addBox(
-      `${key}-arm`,
-      PALETTE.ink,
-      { x: top.x, y: 2.34, z: top.y },
-      { x: 0.64, y: 0.07, z: 0.07 },
-      rotationY,
-      true,
-    );
-    addBox(
-      `${key}-globe`,
-      PALETTE.lamp,
-      { x: top.x, y: 2.22, z: top.y },
-      { x: 0.22, y: 0.15, z: 0.2 },
-      rotationY,
-    );
-  };
-
   const renderMap = (map: CityMap): void => {
     if (cityMap === map) {
       return;
@@ -545,15 +517,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         { x: corner.length, y: 0.12, z: 0.5 },
         corner.rotationY,
         true,
-      );
-    }
-
-    for (const lamp of streetlightLayout(map)) {
-      addStreetLamp(
-        `street-lamp-${lamp.roadEdgeId}-${lamp.endpoint}`,
-        lamp.position.x,
-        lamp.position.y,
-        lamp.rotationY,
       );
     }
 
@@ -826,6 +789,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         key.startsWith('stop-shelter-') ||
         key.startsWith('stop-bench-') ||
         key.startsWith('stop-sign-') ||
+        key.startsWith('street-lamp-') ||
         /^stop-.+/.test(key)
       ) {
         mesh.parent?.removeChild(mesh);
