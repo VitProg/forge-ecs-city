@@ -2,7 +2,7 @@ import { createFeature, createSystem, resource } from '@forge-ecs/core';
 import type { World } from '@forge-ecs/core';
 import type { CityMap } from '../../shared/contracts';
 import { createFixedCityMapGenerator } from '../../simulation/city-map';
-import type { CityMapGenerationProgress } from '../../simulation/city-map';
+import { createGenerationTaskController } from './generation-task-controller';
 
 /** Input parameters for one restartable map generation request. */
 export interface CityMapGenerationRequest {
@@ -107,125 +107,43 @@ export function createCityMapGenerationContext(
   const maxOperationsPerFrame = options.maxOperationsPerFrame;
   const timeBudgetMs = options.timeBudgetMs;
   const now = options.now;
-
-  if (!Number.isSafeInteger(maxOperationsPerFrame) || maxOperationsPerFrame < 1) {
-    throw new RangeError('maxOperationsPerFrame must be a positive safe integer.');
-  }
-
-  if (timeBudgetMs !== undefined && (!Number.isFinite(timeBudgetMs) || timeBudgetMs <= 0)) {
-    throw new RangeError('timeBudgetMs must be a positive finite number.');
-  }
-
-  if (typeof now !== 'function') {
-    throw new TypeError('now must be a function.');
-  }
-
-  let iterator: Generator<CityMapGenerationProgress, CityMap, void> | undefined;
-  let request: Required<CityMapGenerationRequest> | undefined;
-  let result: CityMap | undefined;
-  let status: CityMapGenerationSnapshot['status'] = 'idle';
-  let requestId = 0;
-  let phase: string | undefined;
-  let phaseOperationsCompleted = 0;
-  let operationsCompleted = 0;
-  let error: string | undefined;
-  let advancing = false;
-
-  const snapshot = (): CityMapGenerationSnapshot => ({
-    status,
-    requestId,
-    ...(request === undefined ? {} : { request: { ...request } }),
-    ...(phase === undefined ? {} : { phase }),
-    operationsCompleted,
-    phaseOperationsCompleted,
-    ...(error === undefined ? {} : { error }),
+  const taskController = createGenerationTaskController<CityMap>({
+    maxOperationsPerAdvance: maxOperationsPerFrame,
+    ...(timeBudgetMs === undefined ? {} : { timeBudgetMs }),
+    now,
   });
+  let request: Required<CityMapGenerationRequest> | undefined;
+
+  const snapshot = (): CityMapGenerationSnapshot => {
+    const progress = taskController.getProgress();
+    return {
+      ...progress,
+      ...(progress.phase === undefined && progress.status === 'running' ? { phase: 'setup' } : {}),
+      ...(request === undefined ? {} : { request: { ...request } }),
+    };
+  };
 
   return {
     start(nextRequest = {}): number {
-      if (advancing) {
-        throw new Error('Cannot start a generation while advance is running.');
-      }
-
-      requestId += 1;
       request = {
         stopCount: nextRequest.stopCount ?? 6,
         citySize: nextRequest.citySize ?? 4,
         seed: nextRequest.seed ?? 23,
       };
-      iterator = createFixedCityMapGenerator(request.stopCount, request.citySize, request.seed);
-      result = undefined;
-      status = 'running';
-      phase = 'setup';
-      phaseOperationsCompleted = 0;
-      operationsCompleted = 0;
-      error = undefined;
-
-      return requestId;
+      return taskController.start(
+        createFixedCityMapGenerator(request.stopCount, request.citySize, request.seed),
+      );
     },
 
     cancel(): boolean {
-      if (status !== 'running') {
-        return false;
-      }
-
-      iterator = undefined;
-      result = undefined;
-      status = 'cancelled';
-      phase = undefined;
-      phaseOperationsCompleted = 0;
-      requestId += 1;
-
-      return true;
+      return taskController.cancel();
     },
 
     advance(): CityMapGenerationSnapshot {
-      if (status !== 'running' || !iterator) {
-        return snapshot();
-      }
-
-      if (advancing) {
-        throw new Error('Generation advance is not reentrant.');
-      }
-
-      advancing = true;
-      let advanced = 0;
-
-      try {
-        const startedAt = now();
-        while (advanced < maxOperationsPerFrame && iterator && status === 'running') {
-          const next = iterator.next();
-
-          if (next.done) {
-            result = next.value;
-            iterator = undefined;
-            status = 'completed';
-            phase = 'complete';
-            phaseOperationsCompleted = 1;
-            return snapshot();
-          }
-
-          advanced += 1;
-          phase = next.value.phase;
-          operationsCompleted = next.value.operationsCompleted;
-          phaseOperationsCompleted = next.value.phaseOperationsCompleted;
-
-          if (timeBudgetMs !== undefined && advanced > 0 && now() - startedAt >= timeBudgetMs) {
-            break;
-          }
-        }
-      } catch (caught) {
-        iterator = undefined;
-        result = undefined;
-        status = 'failed';
-        phase = undefined;
-        phaseOperationsCompleted = 0;
-        error = caught instanceof Error ? caught.message : String(caught);
-      } finally {
-        advancing = false;
-      }
-
-      return snapshot();
+      return {
+        ...taskController.advance(),
+        ...(request === undefined ? {} : { request: { ...request } }),
+      };
     },
 
     getProgress(): CityMapGenerationSnapshot {
@@ -233,13 +151,7 @@ export function createCityMapGenerationContext(
     },
 
     takeResult(): CityMap | undefined {
-      if (status !== 'completed' || !result) {
-        return undefined;
-      }
-
-      const completed = result;
-      result = undefined;
-      return completed;
+      return taskController.takeResult();
     },
   };
 }

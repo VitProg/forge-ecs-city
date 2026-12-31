@@ -3,8 +3,15 @@ import './styles/app.css';
 
 import { createCityRenderer } from './render/createCityRenderer';
 import { uniqueRoadSegments } from './render/road-layout';
-import { createCitySimulation } from './simulation/city-simulation';
-import type { CityRenderFrame, RenderEntityKind, RenderEntityRecord } from './shared/contracts';
+import { createCitySimulationGenerator } from './simulation/city-simulation';
+import { createGenerationTaskController } from './features/generation/generation-task-controller';
+import { createCityMapGenerationContext } from './features/generation/city-map-generation-feature';
+import type {
+  CityRenderFrame,
+  CitySimulation,
+  RenderEntityKind,
+  RenderEntityRecord,
+} from './shared/contracts';
 import { createAppShell } from './ui/createAppShell';
 
 const root = document.querySelector<HTMLElement>('#app');
@@ -15,15 +22,19 @@ if (!root) {
 const shell = createAppShell(root);
 const cityTitle = root.querySelector<HTMLElement>('#city-title');
 const stopList = root.querySelector<HTMLElement>('#stop-list');
-const simulation = createCitySimulation({
-  seed: 23,
-  residentCount: 16,
-  busCount: 2,
-  carCount: 15,
-  stopCount: 4,
-});
 const UI_INTERVAL_SECONDS = 0.18;
 let renderer: Awaited<ReturnType<typeof createCityRenderer>> | undefined;
+let simulation: CitySimulation | undefined;
+const mapGeneration = createCityMapGenerationContext({
+  maxOperationsPerFrame: 4096,
+  timeBudgetMs: 2,
+  now: () => performance.now(),
+});
+const simulationGeneration = createGenerationTaskController<CitySimulation>({
+  maxOperationsPerAdvance: 4096,
+  timeBudgetMs: 2,
+  now: () => performance.now(),
+});
 let running = true;
 let speed = Number(shell.speedSelect.value);
 let lastTimestamp = performance.now();
@@ -64,7 +75,24 @@ let currentConfig = {
   stopCount: 4 as 4 | 6,
   citySize: 4 as 4 | 6 | 8,
 };
+let pendingConfig: typeof currentConfig | undefined;
+let pendingPreset: CityPreset | undefined;
+let pendingSimulationBuild:
+  | {
+      readonly config: typeof currentConfig;
+      readonly preset: CityPreset;
+      readonly map: CityRenderFrame['map'];
+    }
+  | undefined;
+let pendingGeneratedCity:
+  | {
+      readonly config: typeof currentConfig;
+      readonly preset: CityPreset;
+      readonly map: CityRenderFrame['map'];
+    }
+  | undefined;
 shell.citySizeSelect.value = String(currentConfig.citySize);
+startMapSetup(currentConfig, currentPreset);
 
 const renderStats = (frame: CityRenderFrame): void => {
   const { stats } = frame;
@@ -267,34 +295,101 @@ const renderStops = (frame: CityRenderFrame): void => {
   }
 };
 
+const activateGeneratedCity = (
+  config: typeof currentConfig,
+  preset: CityPreset,
+  generatedMap: CityRenderFrame['map'],
+): void => {
+  const activeRenderer = renderer;
+
+  if (!activeRenderer) {
+    pendingGeneratedCity = { config, preset, map: generatedMap };
+    shell.status.textContent = 'Waiting for 3D renderer';
+    shell.generationStatus.textContent = 'Waiting for 3D renderer…';
+    return;
+  }
+
+  pendingSimulationBuild = { config, preset, map: generatedMap };
+  simulationGeneration.start(
+    createCitySimulationGenerator(config, generatedMap, activeRenderer.presentationFeature),
+  );
+  shell.generationPanel.hidden = false;
+  shell.cancelGenerationButton.disabled = false;
+  shell.generationProgress.removeAttribute('value');
+  shell.generationStatus.textContent = 'Creating ECS entities…';
+  shell.status.textContent = 'Creating city entities';
+};
+
+const publishGeneratedCity = (
+  config: typeof currentConfig,
+  preset: CityPreset,
+  map: CityRenderFrame['map'],
+): void => {
+  const activeRenderer = renderer;
+  const nextSimulation = simulationGeneration.takeResult();
+  if (!activeRenderer || !nextSimulation) {
+    return;
+  }
+
+  const previousSimulation = simulation;
+  simulation = nextSimulation;
+  previousSimulation?.dispose();
+  currentConfig = config;
+  currentPreset = preset;
+  shell.presetSelect.value = preset;
+  shell.generationPanel.hidden = true;
+  shell.cancelGenerationButton.disabled = false;
+  shell.status.textContent = '3D scene ready';
+  selectedEntity = undefined;
+  activeRenderer.prepareMap(map);
+  cachedMap = undefined;
+  cachedWorldMetrics = undefined;
+  lastStopsHtml = '';
+  const frame = nextSimulation.readFrame();
+
+  activeRenderer.render(frame, undefined);
+  renderStats(frame);
+  renderWorldInfo(frame);
+  renderInspector(frame);
+  renderStops(frame);
+  activeRenderer.fitCity();
+};
+
 void createCityRenderer(shell.viewport)
   .then((createdRenderer) => {
     renderer = createdRenderer;
     renderer.setEntityPickHandler((entity) => {
       selectedEntity = entity ? { kind: entity.kind, id: entity.id } : undefined;
-      simulation.selectEntity(selectedEntity?.kind, selectedEntity?.id);
+      simulation?.selectEntity(selectedEntity?.kind, selectedEntity?.id);
+      if (!simulation) {
+        return;
+      }
       const currentFrame = simulation.readFrame();
       renderer?.render(currentFrame, selectedEntity);
       renderInspector(currentFrame);
     });
-    shell.status.textContent = '3D scene ready';
-    const frame = simulation.readFrame();
-    renderer.render(frame, selectedEntity);
-    renderStats(frame);
-    renderWorldInfo(frame);
-    renderInspector(frame);
-    renderStops(frame);
+    const pending = pendingGeneratedCity;
+
+    if (pending) {
+      pendingGeneratedCity = undefined;
+      activateGeneratedCity(pending.config, pending.preset, pending.map);
+    }
+    shell.status.textContent = simulation ? '3D scene ready' : 'Generating city map';
 
     const tick = (timestamp: number): void => {
       const elapsed = Math.max(0, Math.min(0.1, (timestamp - lastTimestamp) / 1000));
       lastTimestamp = timestamp;
-      if (running) {
+      advanceMapSetup();
+      advanceSimulationBuild();
+      if (simulation && running) {
         simulation.advance(elapsed, speed);
       }
-      const currentFrame = simulation.readFrame();
-      renderer?.render(currentFrame, selectedEntity);
+      const currentFrame = simulation?.readFrame();
+      if (currentFrame) {
+        renderer?.render(currentFrame, selectedEntity);
+      }
       uiElapsed += elapsed;
-      if (uiElapsed >= UI_INTERVAL_SECONDS) {
+      if (currentFrame && uiElapsed >= UI_INTERVAL_SECONDS) {
         renderStats(currentFrame);
         renderWorldInfo(currentFrame);
         renderInspector(currentFrame);
@@ -315,18 +410,33 @@ shell.pauseButton.addEventListener('click', () => {
   shell.pauseButton.textContent = running ? 'Pause' : 'Resume';
 });
 shell.stepButton.addEventListener('click', () => {
+  if (!simulation) {
+    return;
+  }
   running = false;
   shell.pauseButton.textContent = 'Resume';
   simulation.step();
 });
 shell.resetButton.addEventListener('click', () => {
-  selectedEntity = undefined;
-  simulation.selectEntity(undefined);
-  renderInspector(simulation.readFrame());
-  simulation.reset(currentConfig);
-  renderer?.fitCity();
+  startMapSetup(currentConfig, currentPreset);
+});
+shell.cancelGenerationButton.addEventListener('click', () => {
+  const cancelledMap = mapGeneration.cancel();
+  const cancelledSimulation = simulationGeneration.cancel();
+  if (cancelledMap || cancelledSimulation || pendingGeneratedCity) {
+    pendingConfig = undefined;
+    pendingPreset = undefined;
+    pendingSimulationBuild = undefined;
+    pendingGeneratedCity = undefined;
+    restoreConfigControls();
+    shell.generationPanel.hidden = true;
+    shell.status.textContent = simulation ? '3D scene ready' : 'Setup cancelled';
+  }
 });
 shell.inspectorCloseButton.addEventListener('click', () => {
+  if (!simulation) {
+    return;
+  }
   selectedEntity = undefined;
   simulation.selectEntity(undefined);
   renderInspector(simulation.readFrame());
@@ -345,7 +455,6 @@ shell.presetSelect.addEventListener('change', () => {
     return;
   }
   applyPreset(preset);
-  renderer?.fitCity();
 });
 shell.applyConfigButton.addEventListener('click', () => {
   const seed = shell.seedInput.valueAsNumber;
@@ -368,9 +477,7 @@ shell.applyConfigButton.addEventListener('click', () => {
     return;
   }
 
-  currentPreset = 'custom';
-  shell.presetSelect.value = currentPreset;
-  currentConfig = {
+  const nextConfig: typeof currentConfig = {
     seed,
     residentCount,
     busCount,
@@ -378,10 +485,7 @@ shell.applyConfigButton.addEventListener('click', () => {
     stopCount,
     citySize,
   };
-  selectedEntity = undefined;
-  simulation.selectEntity(undefined);
-  simulation.reset(currentConfig);
-  renderer?.fitCity();
+  startMapSetup(nextConfig, 'custom');
 });
 shell.speedSelect.addEventListener('change', () => {
   speed = Number(shell.speedSelect.value);
@@ -390,7 +494,9 @@ window.addEventListener(
   'pagehide',
   () => {
     cancelAnimationFrame(animationFrame);
-    simulation.dispose();
+    mapGeneration.cancel();
+    simulationGeneration.cancel();
+    simulation?.dispose();
     renderer?.destroy();
   },
   { once: true },
@@ -398,19 +504,100 @@ window.addEventListener(
 
 /** Resets the simulation to one of the showcased city sizes. */
 function applyPreset(preset: 'trip' | 'city'): void {
-  currentPreset = preset;
-  shell.presetSelect.value = preset;
-  selectedEntity = undefined;
-  currentConfig =
+  const nextConfig: typeof currentConfig =
     preset === 'city'
       ? { seed: 23, residentCount: 200, busCount: 3, carCount: 50, stopCount: 6, citySize: 6 }
       : { seed: 23, residentCount: 16, busCount: 2, carCount: 15, stopCount: 4, citySize: 4 };
+  shell.seedInput.value = String(nextConfig.seed);
+  shell.residentCountInput.value = String(nextConfig.residentCount);
+  shell.busCountInput.value = String(nextConfig.busCount);
+  shell.carCountInput.value = String(nextConfig.carCount);
+  shell.stopCountSelect.value = String(nextConfig.stopCount);
+  shell.citySizeSelect.value = String(nextConfig.citySize);
+  startMapSetup(nextConfig, preset);
+}
+
+/** Starts or replaces a browser map task while the current simulation stays usable. */
+function startMapSetup(config: typeof currentConfig, preset: CityPreset): void {
+  simulationGeneration.cancel();
+  pendingSimulationBuild = undefined;
+  pendingGeneratedCity = undefined;
+  pendingConfig = { ...config };
+  pendingPreset = preset;
+  mapGeneration.start({
+    stopCount: config.stopCount,
+    citySize: config.citySize,
+    seed: config.seed,
+  });
+  shell.generationPanel.hidden = false;
+  shell.cancelGenerationButton.disabled = false;
+  shell.generationProgress.removeAttribute('value');
+  shell.generationStatus.textContent = 'Preparing map layout…';
+  shell.status.textContent = 'Generating city map';
+}
+
+/** Advances staged ECS entity creation while the current runtime remains active. */
+function advanceSimulationBuild(): void {
+  const pending = pendingSimulationBuild;
+  if (!pending) {
+    return;
+  }
+  const progress = simulationGeneration.advance();
+  if (progress.status === 'running') {
+    shell.generationStatus.textContent = `${progress.phase ?? 'Creating ECS entities'} · ${progress.operationsCompleted} operations`;
+    return;
+  }
+  if (progress.status === 'failed') {
+    pendingSimulationBuild = undefined;
+    shell.generationStatus.textContent = `Entity setup failed: ${progress.error ?? 'Unknown error'}`;
+    return;
+  }
+  if (progress.status !== 'completed') {
+    return;
+  }
+  pendingSimulationBuild = undefined;
+  publishGeneratedCity(pending.config, pending.preset, pending.map);
+}
+
+/** Advances map work independently of the simulation pause control. */
+function advanceMapSetup(): void {
+  if (!pendingConfig || !pendingPreset) {
+    return;
+  }
+  const progress = mapGeneration.advance();
+  if (progress.status === 'running') {
+    shell.generationStatus.textContent = `${progress.phase ?? 'Preparing'} · ${progress.operationsCompleted} operations`;
+    return;
+  }
+  if (progress.status === 'failed') {
+    pendingConfig = undefined;
+    pendingPreset = undefined;
+    shell.generationStatus.textContent = `Generation failed: ${progress.error ?? 'Unknown error'}`;
+    return;
+  }
+  if (progress.status !== 'completed') {
+    return;
+  }
+
+  const generatedMap = mapGeneration.takeResult();
+  const config = pendingConfig;
+  const preset = pendingPreset;
+  pendingConfig = undefined;
+  pendingPreset = undefined;
+  if (!generatedMap) {
+    return;
+  }
+
+  activateGeneratedCity(config, preset, generatedMap);
+}
+
+/** Restores controls to the last successfully applied setup after cancellation. */
+function restoreConfigControls(): void {
+  shell.presetSelect.value = currentPreset;
   shell.seedInput.value = String(currentConfig.seed);
   shell.residentCountInput.value = String(currentConfig.residentCount);
   shell.busCountInput.value = String(currentConfig.busCount);
   shell.carCountInput.value = String(currentConfig.carCount);
   shell.stopCountSelect.value = String(currentConfig.stopCount);
   shell.citySizeSelect.value = String(currentConfig.citySize);
-  simulation.selectEntity(undefined);
-  simulation.reset(currentConfig);
 }

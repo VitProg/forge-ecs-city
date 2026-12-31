@@ -236,6 +236,24 @@ h1 {
   width: 100%;
   margin-top: 8px;
 }
+.generation-panel {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+.generation-panel[hidden] {
+  display: none;
+}
+.generation-status {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.generation-panel progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--mint);
+}
 .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

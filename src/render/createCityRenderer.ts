@@ -2,7 +2,6 @@ import {
   BatchedMesh3D,
   Container3D,
   CubeGeometry,
-  CylinderGeometry,
   DirectionalLight,
   Matrix4,
   Material3D,
@@ -12,6 +11,7 @@ import {
   View3D,
 } from '@pixi/3d';
 import { Application } from 'pixi.js';
+import type { FeatureDef } from '@forge-ecs/core';
 
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
@@ -29,24 +29,17 @@ import {
   uniqueRoadSegments,
 } from './road-layout';
 import { createParkLayout } from './park-layout';
-import { pedestrianBodyScale, pedestrianClothingColor } from './pedestrian-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { streetlightArmWorldPoint, streetlightLayout } from './streetlight-layout';
+import { createCityModelResources } from './prefabs';
+import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
+import type { CityPresentationSelection } from '../features/presentation/city-presentation-feature';
 import {
   isTapWithinThreshold,
   pickEntityAtScreen,
   type PickableEntityKind,
 } from './entity-picking';
-import {
-  carPaintColor,
-  vehicleBoxParts,
-  vehicleHeadlightAnchors,
-  vehicleWheelAnchors,
-  vehicleWheelScale,
-  vehicleScale,
-  vehicleLocalToWorld,
-  type VehicleKind,
-} from './vehicle-layout';
+import { vehicleLocalToWorld, vehicleScale } from './vehicle-layout';
 import type {
   CityMap,
   CityRenderFrame,
@@ -75,20 +68,7 @@ const PALETTE = {
 };
 
 const BOX = new CubeGeometry();
-const WHEEL = new CylinderGeometry({
-  radiusTop: 0.5,
-  radiusBottom: 0.5,
-  height: 1,
-  radialSegments: 10,
-});
 const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
-
-interface VehicleModelNodes {
-  readonly root: Container3D;
-  readonly paintedParts: readonly Mesh3D[];
-  readonly wheels: readonly Mesh3D[];
-  readonly headlights: readonly Mesh3D[];
-}
 
 export interface SceneSelection {
   readonly kind: RenderEntityKind;
@@ -101,6 +81,8 @@ export interface SceneMeshStats {
 }
 
 export interface CityRenderer {
+  readonly presentationFeature: FeatureDef;
+  prepareMap(map: CityMap): void;
   render(frame: CityRenderFrame, selection?: SceneSelection): void;
   getSceneMeshStats(): SceneMeshStats;
   setEntityPickHandler(handler: (selection: SceneSelection | undefined) => void): void;
@@ -151,10 +133,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
 
   const materials = new Map<number, Material3D>();
   const meshes = new Map<string, Mesh3D>();
-  const crownMeshes = new Map<string, Mesh3D>();
-  const entityMeshes = new Map<number, Mesh3D>();
-  const entityDetails = new Map<number, Mesh3D[]>();
-  const vehicleModels = new Map<number, VehicleModelNodes>();
+  const presentationResources = createCityModelResources();
   const selectionMeshes: Mesh3D[] = [];
   const selectedPathMeshes: Mesh3D[] = [];
   const selectedPathJoinMeshes: Mesh3D[] = [];
@@ -172,12 +151,26 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let targetY = 1.6;
   let currentView: 'street' | 'overview' = 'street';
   let cityMap: CityMap | undefined;
+  let presentationSelection: SceneSelection | undefined;
   let activeMapMeshKeys: Set<string> | undefined;
   let destroyed = false;
   let latestFrame: CityRenderFrame | undefined;
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
   let fpsWindowStartedAt = performance.now();
   let fpsWindowFrames = 0;
+
+  const presentationFeature = createCityPresentationFeature({
+    parent: view.root,
+    resources: presentationResources,
+    getSeed: () => cityMap?.seed ?? 0,
+    getSelection: (): CityPresentationSelection | undefined => {
+      const current = presentationSelection;
+
+      return current && current.kind !== 'stop'
+        ? { kind: current.kind, id: current.id }
+        : undefined;
+    },
+  });
 
   const material = (color: number): Material3D => {
     let value = materials.get(color);
@@ -244,14 +237,14 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     return mesh;
   };
 
-  const addCrown = (
+  const addSphere = (
     key: string,
     color: number,
     position: { x: number; y: number; z: number },
     scale: { x: number; y: number; z: number },
   ): Mesh3D => {
     activeMapMeshKeys?.add(key);
-    let mesh = crownMeshes.get(key);
+    let mesh = meshes.get(key);
     if (!mesh) {
       mesh = new Mesh3D({
         geometry: TREE_CROWN,
@@ -259,7 +252,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         castShadow: true,
         receiveShadow: true,
       });
-      crownMeshes.set(key, mesh);
+      meshes.set(key, mesh);
       view.root.addChild(mesh);
     }
     mesh.position.set(position.x, position.y, position.z);
@@ -320,43 +313,46 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     height: number,
     rotationY: number,
     wallColor: number,
+    renderStructure = true,
   ): void => {
-    addLocalBox(
-      `${key}-plinth`,
-      PALETTE.frame,
-      centerX,
-      centerZ,
-      0,
-      0.19,
-      0,
-      { x: width + 0.14, y: 0.3, z: depth + 0.14 },
-      rotationY,
-      true,
-    );
-    addLocalBox(
-      `${key}-body`,
-      wallColor,
-      centerX,
-      centerZ,
-      0,
-      0.32 + height / 2,
-      0,
-      { x: width, y: height, z: depth },
-      rotationY,
-      true,
-    );
-    addLocalBox(
-      `${key}-roof`,
-      PALETTE.ink,
-      centerX,
-      centerZ,
-      0,
-      height + 0.36,
-      0,
-      { x: width + 0.08, y: 0.08, z: depth + 0.08 },
-      rotationY,
-      true,
-    );
+    if (renderStructure) {
+      addLocalBox(
+        `${key}-plinth`,
+        PALETTE.frame,
+        centerX,
+        centerZ,
+        0,
+        0.19,
+        0,
+        { x: width + 0.14, y: 0.3, z: depth + 0.14 },
+        rotationY,
+        true,
+      );
+      addLocalBox(
+        `${key}-body`,
+        wallColor,
+        centerX,
+        centerZ,
+        0,
+        0.32 + height / 2,
+        0,
+        { x: width, y: height, z: depth },
+        rotationY,
+        true,
+      );
+      addLocalBox(
+        `${key}-roof`,
+        PALETTE.ink,
+        centerX,
+        centerZ,
+        0,
+        height + 0.36,
+        0,
+        { x: width + 0.08, y: 0.08, z: depth + 0.08 },
+        rotationY,
+        true,
+      );
+    }
 
     const floorCount = Math.max(1, Math.floor((height - 0.35) / 0.78));
     const columns = Math.max(1, Math.min(3, Math.floor(width / 0.78)));
@@ -403,29 +399,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         );
       }
     }
-  };
-
-  const addTree = (key: string, x: number, z: number, size = 1): void => {
-    addBox(
-      `${key}-trunk`,
-      PALETTE.coral,
-      { x, y: 0.68 * size, z },
-      { x: 0.22 * size, y: 1.36 * size, z: 0.22 * size },
-      0,
-      true,
-    );
-    addCrown(
-      `${key}-crown`,
-      PALETTE.plant,
-      { x, y: 1.72 * size, z },
-      { x: 0.78 * size, y: 0.92 * size, z: 0.78 * size },
-    );
-    addCrown(
-      `${key}-crown-light`,
-      PALETTE.plantLight,
-      { x: x + 0.2 * size, y: 1.94 * size, z: z - 0.08 * size },
-      { x: 0.43 * size, y: 0.55 * size, z: 0.43 * size },
-    );
   };
 
   const addStreetLamp = (key: string, x: number, z: number, rotationY = 0): void => {
@@ -606,7 +579,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const entrances = entranceIds
         .map((entranceId) => nodeById.get(entranceId))
         .filter((node) => node !== undefined);
-      const entrance = entrances[0];
       const facadeColor = facadeColors[index % facadeColors.length] ?? PALETTE.cream;
       if (block.kind === 'park') {
         const park = createParkLayout(block.footprint.width, block.footprint.depth);
@@ -637,16 +609,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             { x: path.width, y: 0.08, z: path.depth },
             block.rotationY,
           );
-        }
-        for (const [treeIndex, point] of park.trees.entries()) {
-          const position = localToWorld(
-            block.center.x,
-            block.center.y,
-            point.x,
-            point.z,
-            block.rotationY,
-          );
-          addTree(`park-tree-${block.id}-${treeIndex}`, position.x, position.z, 0.78);
         }
         for (const [benchIndex, bench] of park.benches.entries()) {
           const position = localToWorld(
@@ -734,6 +696,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           2.3 + (index % 4) * 0.38,
           block.rotationY,
           facadeColor,
+          false,
         );
         const houseB = localToWorld(block.center.x, block.center.y, 0.78, 0.65, block.rotationY);
         addBuildingVolume(
@@ -745,6 +708,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
           1.8 + (index % 3) * 0.32,
           block.rotationY,
           PALETTE.cream,
+          false,
         );
         if (index % 3 === 0) {
           const houseC = localToWorld(block.center.x, block.center.y, -0.72, 1.3, block.rotationY);
@@ -757,39 +721,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             1.65 + (index % 2) * 0.28,
             block.rotationY,
             PALETTE.coral,
-          );
-        }
-        if (entrance) {
-          const cosine = Math.cos(block.rotationY);
-          const sine = Math.sin(block.rotationY);
-          const entranceDx = entrance.position.x - houseA.x;
-          const entranceDz = entrance.position.y - houseA.z;
-          const localEntranceX = entranceDx * cosine - entranceDz * sine;
-          const localEntranceZ = entranceDx * sine + entranceDz * cosine;
-          const localDoorX =
-            Math.abs(localEntranceX) > Math.abs(localEntranceZ)
-              ? houseALocal.x + Math.sign(localEntranceX) * 0.86
-              : houseALocal.x + Math.max(-0.54, Math.min(0.54, localEntranceX));
-          const localDoorZ =
-            Math.abs(localEntranceX) > Math.abs(localEntranceZ)
-              ? houseALocal.z + Math.max(-0.54, Math.min(0.54, localEntranceZ))
-              : houseALocal.z + Math.sign(localEntranceZ) * 0.86;
-          const doorPosition = localToWorld(
-            block.center.x,
-            block.center.y,
-            localDoorX,
-            localDoorZ,
-            block.rotationY,
-          );
-          const doorRotation =
-            block.rotationY +
-            (Math.abs(localEntranceX) > Math.abs(localEntranceZ) ? Math.PI / 2 : 0);
-          addBox(
-            `door-${entrance.id}`,
-            PALETTE.ink,
-            { x: doorPosition.x, y: 0.42, z: doorPosition.z },
-            { x: 0.32, y: 0.8, z: 0.12 },
-            doorRotation,
+            false,
           );
         }
       }
@@ -831,7 +763,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             interiorSegment.rotationY,
           );
           if (block.kind === 'park') {
-            addCrown(
+            addSphere(
               `park-entrance-marker-${entrance.id}`,
               PALETTE.lamp,
               { x: entrance.position.x, y: 0.145, z: entrance.position.y },
@@ -1040,9 +972,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     for (const [key, mesh] of meshes) {
       mesh.visible = activeKeys.has(key);
     }
-    for (const [key, mesh] of crownMeshes) {
-      mesh.visible = activeKeys.has(key);
-    }
     activeMapMeshKeys = undefined;
   };
 
@@ -1125,20 +1054,10 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     frame: CityRenderFrame,
     selection?: { readonly kind: RenderEntityKind; readonly id: number },
   ): void => {
-    const liveIds = new Set<number>();
     for (const mesh of selectionMeshes) {
       mesh.visible = false;
     }
-    for (const parts of entityDetails.values()) {
-      for (const part of parts) {
-        part.visible = false;
-      }
-    }
-    for (const model of vehicleModels.values()) {
-      model.root.visible = false;
-    }
     for (const entity of frame.entities) {
-      liveIds.add(entity.id);
       if (entity.visible === false) {
         continue;
       }
@@ -1148,154 +1067,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       if (isSelected) {
         updateSelectionMarker(entity, pose);
       }
-      if (entity.kind === 'car' || entity.kind === 'bus') {
-        const model = getVehicleModel(entity);
-        model.root.position.set(pose.x, 0, pose.z);
-        model.root.rotation.y = pose.rotationY;
-        model.root.visible = true;
-        for (const part of model.paintedParts) {
-          part.material = material(isSelected ? PALETTE.line : entityColor(entity));
-        }
-        continue;
-      }
-
-      const mesh = getEntityMesh(entity);
-      mesh.position.set(pose.x, 0.42, pose.z);
-      mesh.rotation.y = pose.rotationY;
-      const bodyScale = pedestrianBodyScale(entity.crowdRadius);
-      mesh.scale.set(bodyScale, 0.46, bodyScale);
-      mesh.material = material(isSelected ? PALETTE.line : entityColor(entity, cityMap?.seed ?? 0));
-      mesh.visible = true;
-      if (entity.kind === 'resident') {
-        const parts = getResidentParts(entity.id);
-        const head = parts[0];
-        const leftLeg = parts[1];
-        const rightLeg = parts[2];
-        if (head && leftLeg && rightLeg) {
-          head.position.set(pose.x, 0.78, pose.z);
-          head.scale.set(0.13, 0.13, 0.13);
-          head.material = material(isSelected ? PALETTE.line : PALETTE.cream);
-          head.visible = true;
-          leftLeg.position.set(pose.x - bodyScale * 0.28, 0.27, pose.z);
-          rightLeg.position.set(pose.x + bodyScale * 0.28, 0.27, pose.z);
-          leftLeg.scale.set(bodyScale * 0.24, 0.34, bodyScale * 0.24);
-          rightLeg.scale.set(bodyScale * 0.24, 0.34, bodyScale * 0.24);
-          leftLeg.rotation.y = pose.rotationY;
-          rightLeg.rotation.y = pose.rotationY;
-          leftLeg.material = material(PALETTE.ink);
-          rightLeg.material = material(PALETTE.ink);
-          leftLeg.visible = true;
-          rightLeg.visible = true;
-        }
-      }
     }
-
-    for (const [id, mesh] of entityMeshes) {
-      if (!liveIds.has(id)) {
-        mesh.visible = false;
-      }
-    }
-    for (const [id, model] of vehicleModels) {
-      if (!liveIds.has(id)) {
-        model.root.visible = false;
-      }
-    }
-  };
-
-  const getResidentParts = (id: number): Mesh3D[] => {
-    let parts = entityDetails.get(id);
-    if (!parts) {
-      parts = [0, 1, 2].map(() => {
-        const mesh = new Mesh3D({ geometry: BOX, material: material(PALETTE.cream) });
-        view.root.addChild(mesh);
-        return mesh;
-      });
-      entityDetails.set(id, parts);
-    }
-    return parts;
-  };
-
-  const getVehicleModel = (entity: RenderEntityRecord): VehicleModelNodes => {
-    let model = vehicleModels.get(entity.id);
-    if (model) {
-      return model;
-    }
-
-    const kind = entity.kind as VehicleKind;
-    const root = new Container3D();
-    const modelScale = vehicleScale(kind);
-    root.scale.set(modelScale, modelScale, modelScale);
-    const paintedParts: Mesh3D[] = [];
-    const wheels: Mesh3D[] = [];
-    const headlightParts: Mesh3D[] = [];
-    view.root.addChild(root);
-
-    for (const part of vehicleBoxParts(kind)) {
-      const color =
-        part.material === 'glass'
-          ? PALETTE.glass
-          : part.material === 'trim'
-            ? PALETTE.ink
-            : entityColor(entity);
-      const mesh = new Mesh3D({
-        geometry: BOX,
-        material: material(color),
-        castShadow: part.material !== 'glass',
-        receiveShadow: part.material !== 'glass',
-      });
-      mesh.position.set(part.position.x, part.position.y, part.position.z);
-      mesh.scale.set(part.scale.x, part.scale.y, part.scale.z);
-      mesh.rotation.z = part.rotationZ ?? 0;
-      root.addChild(mesh);
-      if (part.material === 'body') {
-        paintedParts.push(mesh);
-      }
-    }
-
-    for (const wheelPosition of vehicleWheelAnchors(kind)) {
-      const wheel = new Mesh3D({
-        geometry: WHEEL,
-        material: material(PALETTE.ink),
-        castShadow: true,
-        receiveShadow: true,
-      });
-      wheel.position.set(wheelPosition.x, wheelPosition.y, wheelPosition.z);
-      const wheelScale = vehicleWheelScale(kind);
-      wheel.scale.set(wheelScale.x, wheelScale.y, wheelScale.z);
-      wheel.rotation.x = Math.PI / 2;
-      root.addChild(wheel);
-      wheels.push(wheel);
-    }
-
-    for (const lampPosition of vehicleHeadlightAnchors(kind)) {
-      const lamp = new Mesh3D({
-        geometry: BOX,
-        material: material(PALETTE.headlight),
-        castShadow: false,
-      });
-      lamp.position.set(lampPosition.x, lampPosition.y, lampPosition.z);
-      lamp.scale.set(kind === 'car' ? 0.09 : 0.12, 0.1, kind === 'car' ? 0.14 : 0.17);
-      root.addChild(lamp);
-      headlightParts.push(lamp);
-    }
-
-    model = { root, paintedParts, wheels, headlights: headlightParts };
-    vehicleModels.set(entity.id, model);
-    return model;
-  };
-
-  const getEntityMesh = (entity: RenderEntityRecord): Mesh3D => {
-    let mesh = entityMeshes.get(entity.id);
-    if (!mesh) {
-      mesh = new Mesh3D({
-        geometry: BOX,
-        material: material(entityColor(entity)),
-        castShadow: false,
-      });
-      entityMeshes.set(entity.id, mesh);
-      view.root.addChild(mesh);
-    }
-    return mesh;
   };
 
   const updateCamera = (): void => {
@@ -1520,8 +1292,13 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   streetView();
 
   return {
+    presentationFeature,
+    prepareMap(map) {
+      renderMap(map);
+    },
     render(frame, selection) {
       latestFrame = frame;
+      presentationSelection = selection;
       const mapChanged = cityMap !== frame.map;
       renderMap(frame.map);
       if (currentView === 'overview' && mapChanged) {
@@ -1585,8 +1362,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       for (const value of materials.values()) {
         value.destroy();
       }
+      presentationResources.dispose();
       BOX.destroy();
-      WHEEL.destroy();
       TREE_CROWN.destroy();
       windowBatch?.destroy();
       app.destroy(true, { children: true });
@@ -1661,20 +1438,6 @@ function interpolateAngle(from: number, to: number, alpha: number): number {
   const fullTurn = Math.PI * 2;
   const difference = ((((to - from + Math.PI) % fullTurn) + fullTurn) % fullTurn) - Math.PI;
   return from + difference * alpha;
-}
-
-/** Chooses a clear color for each entity kind and trip stage. */
-function entityColor(entity: RenderEntityRecord, seed = 0): number {
-  if (entity.kind === 'bus') {
-    return PALETTE.yellow;
-  }
-  if (entity.kind === 'car') {
-    return carPaintColor(entity.id);
-  }
-  if (entity.kind === 'resident') {
-    return pedestrianClothingColor(seed, entity.id);
-  }
-  return entity.stage === 'waiting' ? PALETTE.coral : PALETTE.ink;
 }
 
 /** Measures the distance between the first two active touch pointers. */

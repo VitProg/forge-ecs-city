@@ -1,9 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import { createCitySimulation } from './city-simulation';
+import { createCitySimulation, createCitySimulationGenerator } from './city-simulation';
 import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
+import { createFixedCityMap } from './city-map';
 
 describe('city simulation', () => {
+  it('cancels a staged replacement without disposing the active runtime', () => {
+    const active = createCitySimulation({
+      seed: 11,
+      citySize: 4,
+      stopCount: 4,
+      residentCount: 1,
+      busCount: 1,
+      carCount: 0,
+    });
+    const activeMap = active.map;
+    const replacementMap = createFixedCityMap(6, 6, 22);
+    const builder = createCitySimulationGenerator(
+      { seed: 22, citySize: 6, stopCount: 6, residentCount: 10, busCount: 2, carCount: 2 },
+      replacementMap,
+    );
+
+    const first = builder.next();
+    expect(first.done).toBe(false);
+    expect(active.map).toBe(activeMap);
+    builder.return(undefined as never);
+    expect(active.readFrame().map).toBe(activeMap);
+    active.step();
+    active.dispose();
+  });
+
+  it('accepts completed maps on creation and reset without replacing the live map on mismatch', () => {
+    const config = {
+      seed: 11,
+      citySize: 4 as const,
+      stopCount: 4 as const,
+      residentCount: 1,
+      busCount: 0,
+      carCount: 0,
+    };
+    const initialMap = createFixedCityMap(config.stopCount, config.citySize, config.seed);
+    const replacementMap = createFixedCityMap(6, 6, 22);
+    const simulation = createCitySimulation(config, initialMap);
+
+    expect(simulation.map).toBe(initialMap);
+    simulation.reset({ seed: 22, citySize: 6, stopCount: 6 }, replacementMap);
+    expect(simulation.map).toBe(replacementMap);
+
+    expect(() => simulation.reset({ seed: 22, citySize: 6, stopCount: 6 }, initialMap)).toThrow(
+      /map size/i,
+    );
+    expect(simulation.map).toBe(replacementMap);
+    simulation.dispose();
+  });
+
   it('uses the ECS as the authoritative source and stays deterministic for a seed', () => {
     const left = createCitySimulation({ seed: 423, residentCount: 16, busCapacity: 5 });
     const right = createCitySimulation({ seed: 423, residentCount: 16, busCapacity: 5 });

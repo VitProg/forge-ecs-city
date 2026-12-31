@@ -1,3 +1,5 @@
+import type { FeatureDef } from '@forge-ecs/core';
+
 /** Immutable coordinate in the simulation's planar world. */
 export interface Point2 {
   readonly x: number;
@@ -225,10 +227,14 @@ export interface CitySimulation {
   readonly map: CityMap;
   advance(realDeltaSeconds: number, timeScale?: number): number;
   step(): void;
-  reset(partialConfig?: Partial<CitySimulationConfig>): void;
+  reset(partialConfig?: Partial<CitySimulationConfig>, mapOverride?: CityMap): void;
   readFrame(): CityRenderFrame;
   selectEntity(kind: RenderEntityKind | undefined, id?: number): void;
   dispose(): void;
 }
 
-export declare function createCitySimulation(config?: CitySimulationConfig): CitySimulation;
+export declare function createCitySimulation(
+  config?: CitySimulationConfig,
+  mapOverride?: CityMap,
+  presentationFeature?: FeatureDef,
+): CitySimulation;

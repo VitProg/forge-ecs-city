@@ -19,6 +19,10 @@ export interface AppShell {
   readonly stopCountSelect: HTMLSelectElement;
   readonly citySizeSelect: HTMLSelectElement;
   readonly applyConfigButton: HTMLButtonElement;
+  readonly cancelGenerationButton: HTMLButtonElement;
+  readonly generationProgress: HTMLProgressElement;
+  readonly generationStatus: HTMLElement;
+  readonly generationPanel: HTMLElement;
   readonly speedSelect: HTMLSelectElement;
 }
 
@@ -71,6 +75,11 @@ export function createAppShell(root: HTMLElement): AppShell {
               <label>City size<select id="city-size-select"><option value="4">4 × 4</option><option value="6">6 × 6</option><option value="8">8 × 8</option></select></label>
             </div>
             <button class="button-secondary apply-config" id="apply-config-button" type="button">Apply city setup</button>
+            <div class="generation-panel" id="generation-panel" hidden>
+              <div class="generation-status" id="generation-status" role="status" aria-live="polite"></div>
+              <progress id="generation-progress" max="100" value="0" aria-label="Map generation progress"></progress>
+              <button class="button-secondary" id="cancel-generation-button" type="button">Cancel setup</button>
+            </div>
             <div class="control-row">
               <button class="button-primary" id="pause-button" type="button">Pause</button>
               <button class="button-secondary" id="step-button" type="button">Step</button>
@@ -125,6 +134,10 @@ export function createAppShell(root: HTMLElement): AppShell {
     stopCountSelect: query<HTMLSelectElement>('#stop-count-select'),
     citySizeSelect: query<HTMLSelectElement>('#city-size-select'),
     applyConfigButton: query<HTMLButtonElement>('#apply-config-button'),
+    cancelGenerationButton: query<HTMLButtonElement>('#cancel-generation-button'),
+    generationProgress: query<HTMLProgressElement>('#generation-progress'),
+    generationStatus: query<HTMLElement>('#generation-status'),
+    generationPanel: query<HTMLElement>('#generation-panel'),
     speedSelect: query<HTMLSelectElement>('#speed-select'),
   };
 }

@@ -3,12 +3,23 @@ import { CityMovementFeature } from '../features/movement/movement-feature';
 import { CityMapFeature } from '../features/city-map/city-map-feature';
 import { createPedestriansFeature } from '../features/pedestrians/pedestrians-feature';
 import { createTrafficFeature } from '../features/traffic/traffic-feature';
+import { moveCars as moveCarEntities } from '../features/traffic/systems/move-cars';
+import type { CarMovementPolicy } from '../features/traffic/systems/move-cars';
+import { resolveJunctionTraffic } from '../features/traffic/systems/resolve-junction-traffic';
 import { createTransitFeature } from '../features/transit/transit-feature';
+import { moveBuses as moveBusEntities } from '../features/transit/systems/move-buses';
+import type { BusMovementPolicy } from '../features/transit/systems/move-buses';
+import {
+  findBusJunctionApproach,
+  type BusRouteGeometry,
+} from '../features/transit/systems/find-bus-junction-approach';
 import { createSimulationLifecycleFeature } from '../features/simulation/simulation-lifecycle-feature';
 import type { CarRoutePlan, SimulationContext } from '../features/contracts/context';
 import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/travel-utility-domain';
 import { Position, PreviousPosition } from '../features/movement/components/position';
 import { NodeData } from '../features/city-map/components/node-data';
+import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
+import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 import { ResidentData } from '../features/pedestrians/components/resident-data';
 import { TravelUtility } from '../features/pedestrians/components/travel-utility';
 import { ResidentTag } from '../features/pedestrians/tags/resident-tag';
@@ -16,7 +27,7 @@ import type { ResidentPurpose, ResidentStage } from '../features/pedestrians/con
 import { BusData } from '../features/transit/components/bus-data';
 import { CarData } from '../features/traffic/components/car-data';
 import { WaitingAt, OnBus } from '../features/transit/relations/passenger-relations';
-import { all, createWorld, type Entity, type World } from '@forge-ecs/core';
+import { all, createWorld, type Entity, type FeatureDef, type World } from '@forge-ecs/core';
 import { createUtilityAI } from '@forge-ecs/utility-ai';
 import { createSpatialIndex } from '@forge-ecs/spatial';
 import {
@@ -42,20 +53,16 @@ import type {
   RenderStopRecord,
   SelectedDebugRecord,
   SelectedStopRecord,
-  VehicleWaitReason,
 } from '../shared/contracts';
 import { createFixedCityMap } from './city-map';
 import { createWalkingRouteIndex } from './walking-route-index';
+import type { GenerationWorkProgress } from '../features/generation/generation-task-controller';
 import {
-  arbitrateJunction,
-  getPriorityYieldReason,
   constrainFollowerAdvance,
   prepareTrafficPath,
   chooseRoadDestinationPlan,
   chooseNextRoadEdge,
-  junctionPathsConflict,
   type CardinalDirection,
-  type JunctionIntent,
 } from './traffic-policy';
 
 const CAR_HALF_LENGTH = 0.8;
@@ -72,26 +79,158 @@ const TRAFFIC_LANE_MATCH_TOLERANCE = 0.85;
 const TRAFFIC_MERGE_APPROACH_TOLERANCE = 1.5;
 const TRAFFIC_BODY_GAP = 0.55;
 const TRAFFIC_RECOVERY_BODY_GAP = 0.05;
+const busRouteGeometry: BusRouteGeometry = {
+  getCachedBusRoutePoints,
+  getPolylineLength,
+  getBusRoutePoints,
+};
 type SimulationWorld = World;
 type SimEntity = Entity;
 
-/** Creates a seeded headless city simulation backed by ForgeECS. */
-export function createCitySimulation(config: CitySimulationConfig = {}): CitySimulation {
+interface BuildProgressState {
+  operationsCompleted: number;
+  phase: string;
+  phaseOperationsCompleted: number;
+}
+
+function createBuildProgressState(): BuildProgressState {
+  return { operationsCompleted: 0, phase: 'runtime-setup', phaseOperationsCompleted: 0 };
+}
+
+function* recordBuildOperation(
+  state: BuildProgressState,
+  phase: string,
+): Generator<GenerationWorkProgress, void, void> {
+  if (state.phase !== phase) {
+    state.phase = phase;
+    state.phaseOperationsCompleted = 0;
+  }
+  state.operationsCompleted += 1;
+  state.phaseOperationsCompleted += 1;
+  yield {
+    phase: state.phase,
+    operationsCompleted: state.operationsCompleted,
+    phaseOperationsCompleted: state.phaseOperationsCompleted,
+  };
+}
+
+function drainRuntimeGenerator<T>(generator: Generator<GenerationWorkProgress, T, void>): T {
+  let step = generator.next();
+  while (!step.done) {
+    step = generator.next();
+  }
+  return step.value;
+}
+
+function drainCitySimulationGenerator(
+  generator: Generator<GenerationWorkProgress, CitySimulation, void>,
+): CitySimulation {
+  return drainRuntimeGenerator(generator);
+}
+
+/** Creates a seeded headless city simulation by draining the shared staged builder. */
+export function createCitySimulation(
+  config: CitySimulationConfig = {},
+  mapOverride?: CityMap,
+  presentationFeature?: FeatureDef,
+): CitySimulation {
+  return drainCitySimulationGenerator(
+    createCitySimulationGenerator(config, mapOverride, presentationFeature),
+  );
+}
+
+/** Builds a simulation in resumable entity and derived-state stages. */
+export function* createCitySimulationGenerator(
+  config: CitySimulationConfig = {},
+  mapOverride?: CityMap,
+  presentationFeature?: FeatureDef,
+): Generator<GenerationWorkProgress, CitySimulation, void> {
   let runtime = normalizeConfig(config);
-  let map = createFixedCityMap(runtime.stopCount, runtime.citySize, runtime.seed);
+  let map = resolveSimulationMap(runtime, mapOverride);
   let disposed = false;
   let accumulator = 0;
   let world: SimulationWorld;
   let context: SimulationContext;
   let cachedFrame: CityRenderFrame | undefined;
   let cachedSelection = '';
+  const generationProgress = createBuildProgressState();
 
-  const createRuntime = (
+  const createRuntime = function* (
     settings: RuntimeConfig,
-  ): {
-    world: SimulationWorld;
-    context: SimulationContext;
-  } => {
+    cityMap: CityMap,
+    progress: BuildProgressState,
+  ): Generator<
+    GenerationWorkProgress,
+    {
+      world: SimulationWorld;
+      context: SimulationContext;
+    },
+    void
+  > {
+    const map = cityMap;
+    const resolveJunctions = (context: SimulationContext, cityMap: CityMap) => {
+      return resolveJunctionTraffic(context, cityMap, {
+        getRoadEdgeLength(mapForPolicy, edge, runtimeContext) {
+          return getRoadEdgeLength(mapForPolicy, edge, runtimeContext.nodesById);
+        },
+        getStopLineDistance(runtimeContext, mapForPolicy, nodeId, vehicleKind) {
+          return getJunctionStopLineDistance(runtimeContext, mapForPolicy, nodeId, vehicleKind);
+        },
+        directionOfRoadEdge(mapForPolicy, edge, runtimeContext) {
+          return directionOfRoadEdge(mapForPolicy, edge, runtimeContext.nodesById);
+        },
+        findBusJunctionApproach(runtimeContext, mapForPolicy, bus, maximumDistance) {
+          return findBusJunctionApproach(
+            runtimeContext,
+            mapForPolicy,
+            bus,
+            busRouteGeometry,
+            maximumDistance,
+          );
+        },
+        vehicleRouteCrossesCrosswalk(runtimeContext, mapForPolicy, vehicleId, crosswalk) {
+          return vehicleRouteCrossesCrosswalk(runtimeContext, mapForPolicy, vehicleId, crosswalk);
+        },
+        hasDownstreamRoom(runtimeContext, mapForPolicy, vehicleId) {
+          return hasDownstreamRoom(runtimeContext, mapForPolicy, vehicleId);
+        },
+      });
+    };
+    const carMovementPolicy: CarMovementPolicy = {
+      createCarRemainingRoutePoints,
+      constrainMoveForTrafficLeader,
+      getRoadEdgeLength(mapForPolicy, edge, nodesById) {
+        return getRoadEdgeLength(mapForPolicy, edge, nodesById);
+      },
+      directionOfRoadEdge(mapForPolicy, edge, nodesById) {
+        return directionOfRoadEdge(mapForPolicy, edge, nodesById);
+      },
+      vehicleRouteCrossesCrosswalk,
+      getJunctionStopLineDistance,
+      distanceToCrosswalk,
+      createVehicleTurnPath,
+      getPolylineLength,
+      pointOnPolyline,
+      directionOnPolyline,
+      positionOnRoadEdge,
+      directionVectorOfRoadEdge,
+      rotationYFromPlanarDirection,
+    };
+    const busMovementPolicy: BusMovementPolicy = {
+      getCachedBusRoutePoints,
+      getPolylineLength,
+      findBusJunctionApproach(context, cityMap, bus, maximumDistance) {
+        return findBusJunctionApproach(context, cityMap, bus, busRouteGeometry, maximumDistance);
+      },
+      getJunctionStopLineDistance,
+      vehicleRouteCrossesCrosswalk,
+      getRemainingPolylinePoints,
+      distanceToCrosswalk,
+      constrainMoveForTrafficLeader,
+      pointOnPolyline,
+      directionOnPolyline,
+      rotationYFromPlanarDirection,
+    };
     const ecs = createWorld();
     const contextRef: { current: SimulationContext | undefined } = { current: undefined };
     const getContext = (): SimulationContext => {
@@ -119,7 +258,9 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
         createTransitFeature({
           map,
           getContext,
-          moveBuses,
+          moveBuses(context, runtimeWorld, cityMap, dt, decisions) {
+            moveBusEntities(context, runtimeWorld, cityMap, dt, decisions, busMovementPolicy);
+          },
           syncPassengersToBuses,
           processBusStops,
         }),
@@ -129,11 +270,17 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
           map,
           getContext,
           refreshCrossingOccupancy,
-          resolveJunctionTraffic,
-          moveCars,
+          resolveJunctionTraffic: resolveJunctions,
+          moveCars(context, world, cityMap, dt, decisions) {
+            moveCarEntities(context, world, cityMap, dt, decisions, carMovementPolicy);
+          },
         }),
       )
       .addFeature(createSimulationLifecycleFeature({ map, getContext, updateWaitWatchdogs }));
+
+    if (presentationFeature) {
+      ecs.addFeature(presentationFeature);
+    }
 
     const spatial = createSpatialIndex(ecs, {
       position: Position,
@@ -143,448 +290,485 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       cellSize: 4,
     });
     const travelAI = createUtilityAI(ecs, ResidentDomain, -100);
+    let runtimeTransferred = false;
 
-    // The world is registered before generation starts. Updates run only after assembly.
-    // Each runtime owns its temporary decisions; no state is shared between worlds.
-    ecs.initialize();
+    try {
+      // The world is registered before generation starts. Updates run only after assembly.
+      // Each runtime owns its temporary decisions; no state is shared between worlds.
+      ecs.initialize();
 
-    const nodeEntities = new Map<string, SimEntity>();
-    const nodesById = new Map(map.nodes.map((node) => [node.id, node]));
-    const roadNodesByPosition = new Map(
-      map.nodes
-        .filter((node) => node.kind === 'road')
-        .map((node) => [`${node.position.x},${node.position.y}`, node]),
-    );
-    const edgesById = new Map(map.edges.map((edge) => [edge.id, edge]));
-    const crosswalksById = new Map(map.crosswalks.map((crosswalk) => [crosswalk.id, crosswalk]));
-    const stopEntities: SimEntity[] = [];
-    const busEntities: SimEntity[] = [];
-    const residentEntities: SimEntity[] = [];
-    const carEntities: SimEntity[] = [];
-    const walkEdgesByFrom = new Map<string, CityMap['edges'][number][]>();
-    const walkEdgesByPair = new Map<string, CityMap['edges'][number]>();
+      const nodeEntities = new Map<string, SimEntity>();
+      const nodesById = new Map(map.nodes.map((node) => [node.id, node]));
+      const roadNodesByPosition = new Map(
+        map.nodes
+          .filter((node) => node.kind === 'road')
+          .map((node) => [`${node.position.x},${node.position.y}`, node]),
+      );
+      const edgesById = new Map(map.edges.map((edge) => [edge.id, edge]));
+      const crosswalksById = new Map(map.crosswalks.map((crosswalk) => [crosswalk.id, crosswalk]));
+      const stopEntities: SimEntity[] = [];
+      const busEntities: SimEntity[] = [];
+      const residentEntities: SimEntity[] = [];
+      const carEntities: SimEntity[] = [];
+      const walkEdgesByFrom = new Map<string, CityMap['edges'][number][]>();
+      const walkEdgesByPair = new Map<string, CityMap['edges'][number]>();
 
-    for (const edge of map.edges) {
-      if (edge.mode !== 'walk') {
-        continue;
+      for (const edge of map.edges) {
+        if (edge.mode === 'walk') {
+          const outgoing = walkEdgesByFrom.get(edge.from) ?? [];
+          outgoing.push(edge);
+          walkEdgesByFrom.set(edge.from, outgoing);
+          walkEdgesByPair.set(`${edge.from}>${edge.to}`, edge);
+        }
+        yield* recordBuildOperation(progress, 'walk-edge-index');
       }
-      const outgoing = walkEdgesByFrom.get(edge.from) ?? [];
-      outgoing.push(edge);
-      walkEdgesByFrom.set(edge.from, outgoing);
-      walkEdgesByPair.set(`${edge.from}>${edge.to}`, edge);
-    }
 
-    for (const node of map.nodes) {
-      const entity = ecs
-        .newEntity()
-        .set(Position, { x: node.position.x, y: node.position.y })
-        .set(PreviousPosition, { x: node.position.x, y: node.position.y })
-        .set(NodeData, { key: node.id, kind: node.kind });
+      for (const node of map.nodes) {
+        const entity = ecs
+          .newEntity()
+          .set(Position, { x: node.position.x, y: node.position.y })
+          .set(PreviousPosition, { x: node.position.x, y: node.position.y })
+          .set(NodeData, { key: node.id, kind: node.kind });
 
-      nodeEntities.set(node.id, entity);
-    }
-
-    for (const stop of map.stops) {
-      const entity = nodeEntities.get(stop.platformNodeId);
-
-      if (entity) {
-        stopEntities.push(entity);
+        nodeEntities.set(node.id, entity);
+        yield* recordBuildOperation(progress, 'map-node-entities');
       }
-    }
 
-    const random = createRandom(settings.seed);
-    const homeBlocks = map.blocks.filter((block) => block.kind === 'housing');
-    const workBlocks = map.blocks.filter((block) => block.kind === 'work');
-    const parkBlocks = map.blocks.filter((block) => block.kind === 'park');
-    const walkRoutes = createWalkingRouteIndex(map);
-    const initialPlacements = createInitialResidentPlacements(
-      map,
-      settings.residentCount,
-      settings.seed,
-      {
-        busCount: settings.busCount,
-        busCapacity: settings.busCapacity,
-      },
-    );
-    const initialPlacementByIndex = new Map(
-      initialPlacements.map((placement) => [placement.residentIndex, placement]),
-    );
-    const initialRiders: Array<{ resident: SimEntity; busIndex: number }> = [];
-    const initialQueueSlots = new PedestrianQueueSlots();
+      for (const descriptor of createCityStaticVisualLayout(map)) {
+        ecs
+          .newEntity()
+          .set(Position, { x: descriptor.position.x, y: descriptor.position.y })
+          .set(CityStaticVisual, descriptor.visual);
+        yield* recordBuildOperation(progress, 'static-visual-entities');
+      }
 
-    for (let index = 0; index < settings.residentCount; index++) {
-      const placement = initialPlacementByIndex.get(index);
-      const homeBlock = homeBlocks[Math.floor(random() * homeBlocks.length)];
-      const workBlock = workBlocks[Math.floor(random() * workBlocks.length)];
-      const parkBlock = parkBlocks[Math.floor(random() * parkBlocks.length)];
-      const randomTripIntent: ResidentPurpose = random() < 0.18 ? 'park' : 'work';
-      const plannedNode = placement
-        ? map.nodes.find((node) => node.id === placement.targetNodeId)
-        : undefined;
-      const plannedBlock = plannedNode
-        ? map.blocks.find((block) => getBlockEntranceNodeIds(block).includes(plannedNode.id))
-        : undefined;
-      const tripIntent: ResidentPurpose =
-        (placement?.stage === 'walking' || placement?.stage === 'inside-building') && plannedBlock
-          ? plannedBlock.kind === 'park'
-            ? 'park'
-            : plannedBlock.kind === 'work'
+      for (const stop of map.stops) {
+        const entity = nodeEntities.get(stop.platformNodeId);
+
+        if (entity) {
+          stopEntities.push(entity);
+        }
+        yield* recordBuildOperation(progress, 'stop-references');
+      }
+
+      const random = createRandom(settings.seed);
+      const homeBlocks = map.blocks.filter((block) => block.kind === 'housing');
+      const workBlocks = map.blocks.filter((block) => block.kind === 'work');
+      const parkBlocks = map.blocks.filter((block) => block.kind === 'park');
+      const walkRoutes = createWalkingRouteIndex(map);
+      const initialPlacements = createInitialResidentPlacements(
+        map,
+        settings.residentCount,
+        settings.seed,
+        {
+          busCount: settings.busCount,
+          busCapacity: settings.busCapacity,
+        },
+      );
+      const initialPlacementByIndex = new Map(
+        initialPlacements.map((placement) => [placement.residentIndex, placement]),
+      );
+      const initialRiders: Array<{ resident: SimEntity; busIndex: number }> = [];
+      const initialQueueSlots = new PedestrianQueueSlots();
+
+      for (let index = 0; index < settings.residentCount; index++) {
+        const placement = initialPlacementByIndex.get(index);
+        const homeBlock = homeBlocks[Math.floor(random() * homeBlocks.length)];
+        const workBlock = workBlocks[Math.floor(random() * workBlocks.length)];
+        const parkBlock = parkBlocks[Math.floor(random() * parkBlocks.length)];
+        const randomTripIntent: ResidentPurpose = random() < 0.18 ? 'park' : 'work';
+        const plannedNode = placement
+          ? map.nodes.find((node) => node.id === placement.targetNodeId)
+          : undefined;
+        const plannedBlock = plannedNode
+          ? map.blocks.find((block) => getBlockEntranceNodeIds(block).includes(plannedNode.id))
+          : undefined;
+        const tripIntent: ResidentPurpose =
+          (placement?.stage === 'walking' || placement?.stage === 'inside-building') && plannedBlock
+            ? plannedBlock.kind === 'park'
+              ? 'park'
+              : plannedBlock.kind === 'work'
+                ? 'work'
+                : 'home'
+            : randomTripIntent;
+        const destinationBlock =
+          placement?.stage === 'walking' || placement?.stage === 'inside-building'
+            ? plannedBlock
+            : tripIntent === 'park'
+              ? parkBlock
+              : workBlock;
+        const homeNode = homeBlock
+          ? map.nodes.find((node) => node.id === homeBlock.entranceNodeId)
+          : undefined;
+        const workNode = workBlock
+          ? map.nodes.find((node) => node.id === workBlock.entranceNodeId)
+          : undefined;
+        const parkNode =
+          parkBlock && homeNode
+            ? chooseBlockEntrance(map, parkBlock, homeNode.id, walkRoutes)
+            : undefined;
+        const destinationNode = destinationBlock
+          ? plannedNode &&
+            (placement?.stage === 'walking' || placement?.stage === 'inside-building')
+            ? plannedNode
+            : tripIntent === 'park'
+              ? parkNode
+              : map.nodes.find((node) => node.id === destinationBlock.entranceNodeId)
+          : undefined;
+        const placedOriginStopIndex =
+          placement?.stage === 'waiting'
+            ? (placement.stopIndex ?? -1)
+            : placement?.stage === 'riding'
+              ? (map.stops.find((stop) => stop.nodeId === placement.fromNodeId)?.routeIndex ?? -1)
+              : placement
+                ? nearestStopIndex(map, placement.currentNodeId, walkRoutes)
+                : -1;
+        const originStopIndex =
+          placedOriginStopIndex >= 0
+            ? placedOriginStopIndex
+            : homeNode
+              ? nearestStopIndex(map, homeNode.id, walkRoutes)
+              : -1;
+        const destinationStopIndex =
+          placement?.stage === 'riding'
+            ? (placement.stopIndex ?? -1)
+            : destinationNode
+              ? nearestStopIndex(map, destinationNode.id, walkRoutes)
+              : -1;
+        const originStop = map.stops[originStopIndex];
+
+        if (
+          !homeNode ||
+          !workNode ||
+          !parkNode ||
+          !destinationNode ||
+          !originStop ||
+          destinationStopIndex < 0
+        ) {
+          yield* recordBuildOperation(progress, 'resident-skipped');
+          continue;
+        }
+
+        const initialSpawn = placement
+          ? { position: placement.position, currentNodeId: placement.currentNodeId }
+          : initialResidentWalkPosition(map, walkEdgesByFrom, homeNode.id, 0);
+        const homePosition = initialSpawn.position;
+        const initialStage: ResidentStage =
+          placement?.stage === 'waiting'
+            ? 'waiting'
+            : placement?.stage === 'riding'
+              ? 'riding'
+              : placement?.stage === 'inside-building'
+                ? 'inside-building'
+                : 'walking-to-destination';
+        const initialPurpose =
+          placement?.stage === 'inside-building' && plannedBlock
+            ? plannedBlock.kind === 'work'
               ? 'work'
               : 'home'
-          : randomTripIntent;
-      const destinationBlock =
-        placement?.stage === 'walking' || placement?.stage === 'inside-building'
-          ? plannedBlock
-          : tripIntent === 'park'
-            ? parkBlock
-            : workBlock;
-      const homeNode = homeBlock
-        ? map.nodes.find((node) => node.id === homeBlock.entranceNodeId)
-        : undefined;
-      const workNode = workBlock
-        ? map.nodes.find((node) => node.id === workBlock.entranceNodeId)
-        : undefined;
-      const parkNode =
-        parkBlock && homeNode
-          ? chooseBlockEntrance(map, parkBlock, homeNode.id, walkRoutes)
-          : undefined;
-      const destinationNode = destinationBlock
-        ? plannedNode && (placement?.stage === 'walking' || placement?.stage === 'inside-building')
-          ? plannedNode
-          : tripIntent === 'park'
-            ? parkNode
-            : map.nodes.find((node) => node.id === destinationBlock.entranceNodeId)
-        : undefined;
-      const placedOriginStopIndex =
-        placement?.stage === 'waiting'
-          ? (placement.stopIndex ?? -1)
-          : placement?.stage === 'riding'
-            ? (map.stops.find((stop) => stop.nodeId === placement.fromNodeId)?.routeIndex ?? -1)
-            : placement
-              ? nearestStopIndex(map, placement.currentNodeId, walkRoutes)
-              : -1;
-      const originStopIndex =
-        placedOriginStopIndex >= 0
-          ? placedOriginStopIndex
-          : homeNode
-            ? nearestStopIndex(map, homeNode.id, walkRoutes)
-            : -1;
-      const destinationStopIndex =
-        placement?.stage === 'riding'
-          ? (placement.stopIndex ?? -1)
-          : destinationNode
-            ? nearestStopIndex(map, destinationNode.id, walkRoutes)
-            : -1;
-      const originStop = map.stops[originStopIndex];
+            : 'home';
+        const resident = ecs
+          .newEntity()
+          .set(Position, { x: homePosition.x, y: homePosition.y })
+          .set(PreviousPosition, { x: homePosition.x, y: homePosition.y })
+          .set(TravelUtility, { walkScore: 0, busScore: 0 })
+          .set(ResidentData, {
+            currentNodeId: initialSpawn.currentNodeId,
+            nextWalkNodeId: placement?.stage === 'walking' ? (placement.toNodeId ?? '') : '',
+            speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0x4a19, 0.85, 1.15),
+            rotationY: 0,
+            previousRotationY: 0,
+            homeNodeId: homeNode.id,
+            workNodeId: workNode.id,
+            parkNodeId: parkNode.id,
+            destinationNodeId: destinationNode.id,
+            originStopNodeId: originStop.platformNodeId,
+            targetNodeId: placement?.targetNodeId ?? destinationNode.id,
+            travelMode:
+              placement?.stage === 'waiting' || placement?.stage === 'riding' ? 'bus' : 'walk',
+            currentPurpose: initialPurpose,
+            tripIntent,
+            originStopIndex,
+            destinationStopIndex,
+            stage: initialStage,
+            crosswalkId: '',
+            curbWaitRemaining: 0,
+            resumeStage: 'walking-to-stop',
+            queueSequence: placement?.stage === 'waiting' ? index : -1,
+            tripCount: 0,
+            transitBoardings: placement?.stage === 'riding' ? 1 : 0,
+            transitAlightings: 0,
+            completedTransitTrips: 0,
+            currentTripOnBus: placement?.stage === 'riding',
+            currentTripAlighted: false,
+            arrivalDelay: 0,
+            buildingDwellRemaining:
+              placement?.stage === 'inside-building' ? (placement.dwellSeconds ?? 5) : 0,
+          })
+          .setTag(ResidentTag);
 
-      if (
-        !homeNode ||
-        !workNode ||
-        !parkNode ||
-        !destinationNode ||
-        !originStop ||
-        destinationStopIndex < 0
-      ) {
-        continue;
-      }
-
-      const initialSpawn = placement
-        ? { position: placement.position, currentNodeId: placement.currentNodeId }
-        : initialResidentWalkPosition(map, walkEdgesByFrom, homeNode.id, 0);
-      const homePosition = initialSpawn.position;
-      const initialStage: ResidentStage =
-        placement?.stage === 'waiting'
-          ? 'waiting'
-          : placement?.stage === 'riding'
-            ? 'riding'
-            : placement?.stage === 'inside-building'
-              ? 'inside-building'
-              : 'walking-to-destination';
-      const initialPurpose =
-        placement?.stage === 'inside-building' && plannedBlock
-          ? plannedBlock.kind === 'work'
-            ? 'work'
-            : 'home'
-          : 'home';
-      const resident = ecs
-        .newEntity()
-        .set(Position, { x: homePosition.x, y: homePosition.y })
-        .set(PreviousPosition, { x: homePosition.x, y: homePosition.y })
-        .set(TravelUtility, { walkScore: 0, busScore: 0 })
-        .set(ResidentData, {
-          currentNodeId: initialSpawn.currentNodeId,
-          nextWalkNodeId: placement?.stage === 'walking' ? (placement.toNodeId ?? '') : '',
-          speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0x4a19, 0.85, 1.15),
-          rotationY: 0,
-          previousRotationY: 0,
-          homeNodeId: homeNode.id,
-          workNodeId: workNode.id,
-          parkNodeId: parkNode.id,
-          destinationNodeId: destinationNode.id,
-          originStopNodeId: originStop.platformNodeId,
-          targetNodeId: placement?.targetNodeId ?? destinationNode.id,
-          travelMode:
-            placement?.stage === 'waiting' || placement?.stage === 'riding' ? 'bus' : 'walk',
-          currentPurpose: initialPurpose,
-          tripIntent,
-          originStopIndex,
-          destinationStopIndex,
-          stage: initialStage,
-          crosswalkId: '',
-          curbWaitRemaining: 0,
-          resumeStage: 'walking-to-stop',
-          queueSequence: placement?.stage === 'waiting' ? index : -1,
-          tripCount: 0,
-          transitBoardings: placement?.stage === 'riding' ? 1 : 0,
-          transitAlightings: 0,
-          completedTransitTrips: 0,
-          currentTripOnBus: placement?.stage === 'riding',
-          currentTripAlighted: false,
-          arrivalDelay: 0,
-          buildingDwellRemaining:
-            placement?.stage === 'inside-building' ? (placement.dwellSeconds ?? 5) : 0,
-        })
-        .setTag(ResidentTag);
-
-      residentEntities.push(resident);
-      if (placement?.stage === 'waiting') {
-        const stopEntity = nodeEntities.get(originStop.platformNodeId);
-        if (stopEntity) {
-          resident.link(WaitingAt, stopEntity);
-          initialQueueSlots.acquire(originStop.id, resident.id);
+        residentEntities.push(resident);
+        if (placement?.stage === 'waiting') {
+          const stopEntity = nodeEntities.get(originStop.platformNodeId);
+          if (stopEntity) {
+            resident.link(WaitingAt, stopEntity);
+            initialQueueSlots.acquire(originStop.id, resident.id);
+          }
+        } else if (placement?.stage === 'riding') {
+          initialRiders.push({ resident, busIndex: placement.busIndex ?? 0 });
         }
-      } else if (placement?.stage === 'riding') {
-        initialRiders.push({ resident, busIndex: placement.busIndex ?? 0 });
-      }
-    }
-
-    for (let index = 0; index < settings.busCount; index++) {
-      const ridingPlacement = initialPlacements.find(
-        (placement) => placement.stage === 'riding' && placement.busIndex === index,
-      );
-      const fromStop = ridingPlacement
-        ? map.stops.find((stop) => stop.nodeId === ridingPlacement.fromNodeId)
-        : undefined;
-      const routeIndex = fromStop?.routeIndex ?? index % map.stops.length;
-      const firstStop = map.stops[routeIndex];
-
-      if (!firstStop) {
-        continue;
+        yield* recordBuildOperation(progress, 'resident-entities');
       }
 
-      const initialRoute = createBusLaneRoutePoints(map, routeIndex);
-      const routeProgress = ridingPlacement?.routeProgress ?? 0;
-      const position = ridingPlacement
-        ? pointOnPolyline(initialRoute, getPolylineLength(initialRoute) * routeProgress)
-        : (initialRoute[0] ?? firstStop.position);
-      const initialDirection = directionOnPolyline(
-        initialRoute,
-        getPolylineLength(initialRoute) * routeProgress,
-      );
-      const initialRotation = rotationYFromPlanarDirection(initialDirection);
-      const bus = ecs
-        .newEntity()
-        .set(Position, { x: position.x, y: position.y })
-        .set(PreviousPosition, { x: position.x, y: position.y })
-        .set(BusData, {
-          routeIndex,
-          nextRouteIndex: (routeIndex + 1) % map.stops.length,
-          edgeProgress: routeProgress,
-          dwellRemaining: ridingPlacement ? 0 : settings.stopDwellSeconds,
-          atStop: !ridingPlacement,
-          yielding: false,
-          waitReason: undefined,
-          deadlockReleaseTick: -1,
-          rotationY: initialRotation,
-          previousRotationY: initialRotation,
-          arrivalTick: -1,
-          stallSinceTick: -1,
-          reservationNodeId: '',
-          reservationGranted: false,
-          reservationApproach: 'north',
-          reservationExit: 'north',
-          reservationDistance: 0,
-          insideJunction: false,
-        });
-
-      busEntities.push(bus);
-    }
-
-    for (const rider of initialRiders) {
-      const bus = busEntities[rider.busIndex];
-      if (bus) {
-        rider.resident.link(OnBus, bus);
-      }
-    }
-
-    const roadEdges = map.edges.filter((edge) => edge.mode === 'road');
-    const busIds = new Set(busEntities.map((entity) => entity.id));
-    const carPlans = new Map<number, CarRoutePlan>();
-
-    for (let index = 0; index < settings.carCount; index++) {
-      let roadEdge: CityMap['edges'][number] | undefined;
-      let edgeProgress = 0;
-      let roadPosition: Point2 | undefined;
-      for (let attempt = 0; attempt < 96; attempt++) {
-        const candidateEdge = roadEdges[Math.floor(random() * roadEdges.length)];
-        if (!candidateEdge) {
-          continue;
-        }
-        const candidateProgress = random() * 0.65;
-        const candidatePosition = positionOnRoadEdge(
-          map,
-          candidateEdge,
-          candidateProgress,
-          CAR_LANE_OFFSET,
-          nodesById,
+      for (let index = 0; index < settings.busCount; index++) {
+        const ridingPlacement = initialPlacements.find(
+          (placement) => placement.stage === 'riding' && placement.busIndex === index,
         );
-        const candidateDirection = directionVectorOfRoadEdge(map, candidateEdge, nodesById);
-        if (
-          !isSafeInitialTrafficPosition(
-            candidatePosition,
-            candidateDirection,
-            [...busEntities, ...carEntities],
-            busIds,
-          )
-        ) {
+        const fromStop = ridingPlacement
+          ? map.stops.find((stop) => stop.nodeId === ridingPlacement.fromNodeId)
+          : undefined;
+        const routeIndex = fromStop?.routeIndex ?? index % map.stops.length;
+        const firstStop = map.stops[routeIndex];
+
+        if (!firstStop) {
+          yield* recordBuildOperation(progress, 'bus-skipped');
           continue;
         }
-        roadEdge = candidateEdge;
-        edgeProgress = candidateProgress;
-        roadPosition = candidatePosition;
-        break;
+
+        const initialRoute = createBusLaneRoutePoints(map, routeIndex);
+        const routeProgress = ridingPlacement?.routeProgress ?? 0;
+        const position = ridingPlacement
+          ? pointOnPolyline(initialRoute, getPolylineLength(initialRoute) * routeProgress)
+          : (initialRoute[0] ?? firstStop.position);
+        const initialDirection = directionOnPolyline(
+          initialRoute,
+          getPolylineLength(initialRoute) * routeProgress,
+        );
+        const initialRotation = rotationYFromPlanarDirection(initialDirection);
+        const bus = ecs
+          .newEntity()
+          .set(Position, { x: position.x, y: position.y })
+          .set(PreviousPosition, { x: position.x, y: position.y })
+          .set(BusData, {
+            routeIndex,
+            nextRouteIndex: (routeIndex + 1) % map.stops.length,
+            edgeProgress: routeProgress,
+            dwellRemaining: ridingPlacement ? 0 : settings.stopDwellSeconds,
+            atStop: !ridingPlacement,
+            yielding: false,
+            waitReason: undefined,
+            deadlockReleaseTick: -1,
+            rotationY: initialRotation,
+            previousRotationY: initialRotation,
+            arrivalTick: -1,
+            stallSinceTick: -1,
+            reservationNodeId: '',
+            reservationGranted: false,
+            reservationApproach: 'north',
+            reservationExit: 'north',
+            reservationDistance: 0,
+            insideJunction: false,
+          });
+
+        busEntities.push(bus);
+        yield* recordBuildOperation(progress, 'bus-entities');
       }
 
-      if (!roadEdge || !roadPosition) {
-        continue;
+      for (const rider of initialRiders) {
+        const bus = busEntities[rider.busIndex];
+        if (bus) {
+          rider.resident.link(OnBus, bus);
+        }
+        yield* recordBuildOperation(progress, 'rider-links');
       }
 
-      const initialDirection = directionVectorOfRoadEdge(map, roadEdge, nodesById);
-      const initialRotation = rotationYFromPlanarDirection(initialDirection);
-      const selectedPlan = chooseRoadDestinationPlan(roadEdges, roadEdge, random);
-      const nextRoadEdge = selectedPlan
-        ? roadEdges.find((candidate) => candidate.id === selectedPlan.edgeIds[1])
-        : chooseNextRoadEdge(roadEdges, roadEdge.to, roadEdge.from, random);
-      const car = ecs
-        .newEntity()
-        .set(Position, { x: roadPosition.x, y: roadPosition.y })
-        .set(PreviousPosition, { x: roadPosition.x, y: roadPosition.y })
-        .set(CarData, {
-          speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0xca71, 0.95, 1.05),
-          roadEdgeId: roadEdge.id,
-          nextRoadEdgeId: nextRoadEdge?.id ?? '',
-          previousNodeId: roadEdge.from,
-          edgeProgress,
-          lane: CAR_LANE_OFFSET,
-          stopped: false,
-          yielding: false,
-          waitReason: undefined,
-          deadlockReleaseTick: -1,
-          arrivalTick: -1,
-          stallSinceTick: -1,
-          reservationNodeId: '',
-          reservationGranted: false,
-          reservationApproach: 'north',
-          reservationExit: 'north',
-          insideJunction: false,
-          turnProgress: -1,
-          rotationY: initialRotation,
-          previousRotationY: initialRotation,
-        });
+      const roadEdges = map.edges.filter((edge) => edge.mode === 'road');
+      const busIds = new Set(busEntities.map((entity) => entity.id));
+      const carPlans = new Map<number, CarRoutePlan>();
 
-      carEntities.push(car);
-      if (selectedPlan) {
-        carPlans.set(car.id, { ...selectedPlan, cursor: 0 });
+      for (let index = 0; index < settings.carCount; index++) {
+        let roadEdge: CityMap['edges'][number] | undefined;
+        let edgeProgress = 0;
+        let roadPosition: Point2 | undefined;
+        for (let attempt = 0; attempt < 96; attempt++) {
+          const candidateEdge = roadEdges[Math.floor(random() * roadEdges.length)];
+          if (!candidateEdge) {
+            yield* recordBuildOperation(progress, 'car-placement-attempts');
+            continue;
+          }
+          const candidateProgress = random() * 0.65;
+          const candidatePosition = positionOnRoadEdge(
+            map,
+            candidateEdge,
+            candidateProgress,
+            CAR_LANE_OFFSET,
+            nodesById,
+          );
+          const candidateDirection = directionVectorOfRoadEdge(map, candidateEdge, nodesById);
+          if (
+            !isSafeInitialTrafficPosition(
+              candidatePosition,
+              candidateDirection,
+              [...busEntities, ...carEntities],
+              busIds,
+            )
+          ) {
+            yield* recordBuildOperation(progress, 'car-placement-attempts');
+            continue;
+          }
+          roadEdge = candidateEdge;
+          edgeProgress = candidateProgress;
+          roadPosition = candidatePosition;
+          yield* recordBuildOperation(progress, 'car-placement-attempts');
+          break;
+        }
+
+        if (!roadEdge || !roadPosition) {
+          yield* recordBuildOperation(progress, 'car-skipped');
+          continue;
+        }
+
+        const initialDirection = directionVectorOfRoadEdge(map, roadEdge, nodesById);
+        const initialRotation = rotationYFromPlanarDirection(initialDirection);
+        const selectedPlan = chooseRoadDestinationPlan(roadEdges, roadEdge, random);
+        const nextRoadEdge = selectedPlan
+          ? roadEdges.find((candidate) => candidate.id === selectedPlan.edgeIds[1])
+          : chooseNextRoadEdge(roadEdges, roadEdge.to, roadEdge.from, random);
+        const car = ecs
+          .newEntity()
+          .set(Position, { x: roadPosition.x, y: roadPosition.y })
+          .set(PreviousPosition, { x: roadPosition.x, y: roadPosition.y })
+          .set(CarData, {
+            speedMultiplier: seededSpeedMultiplier(settings.seed, index, 0xca71, 0.95, 1.05),
+            roadEdgeId: roadEdge.id,
+            nextRoadEdgeId: nextRoadEdge?.id ?? '',
+            previousNodeId: roadEdge.from,
+            edgeProgress,
+            lane: CAR_LANE_OFFSET,
+            stopped: false,
+            yielding: false,
+            waitReason: undefined,
+            deadlockReleaseTick: -1,
+            arrivalTick: -1,
+            stallSinceTick: -1,
+            reservationNodeId: '',
+            reservationGranted: false,
+            reservationApproach: 'north',
+            reservationExit: 'north',
+            insideJunction: false,
+            turnProgress: -1,
+            rotationY: initialRotation,
+            previousRotationY: initialRotation,
+          });
+
+        carEntities.push(car);
+        if (selectedPlan) {
+          carPlans.set(car.id, { ...selectedPlan, cursor: 0 });
+        }
+        yield* recordBuildOperation(progress, 'car-entities');
+      }
+
+      contextRef.current = {
+        nodesById,
+        roadNodesByPosition,
+        edgesById,
+        crosswalksById,
+        nodeEntities,
+        stopEntities,
+        busEntities,
+        residentEntities,
+        residentRows: new Map(
+          residentEntities.map((entity) => {
+            return [entity.id, { entity, data: entity.ref(ResidentData) }] as const;
+          }),
+        ),
+        carEntities,
+        walkRoutes,
+        walkEdgesByFrom,
+        walkEdgesByPair,
+        roadEdgesById: new Map(
+          map.edges.filter((edge) => edge.mode === 'road').map((edge) => [edge.id, edge]),
+        ),
+        busRoutePoints: map.stops.map((_stop, index) => createBusLaneRoutePoints(map, index)),
+        carPlans,
+        trafficPaths: new Map(),
+        preparedTrafficPaths: new WeakMap(),
+        exposedResidents: [],
+        crowdReady: false,
+        pedestrianCrowd: createPedestrianCrowdIndex(1.5),
+        waitWatchdog: createWaitWatchdog(30, 3),
+        pedestrianQueueSlots: initialQueueSlots,
+        crossingOccupancy: new Map(
+          map.crosswalks.map((crosswalk) => [
+            crosswalk.id,
+            { waitingCount: 0, crossingCount: 0, requestCount: 0 },
+          ]),
+        ),
+        requestedCrosswalks: [],
+        activeCrosswalks: [],
+        downstreamBlocked: new Set(),
+        junctionWaitReasons: new Map(),
+        junctionStopDistances: new Map(),
+        spatial,
+        travelAI,
+        runtime: settings,
+        junctionDecisions: new Map(),
+        randomState: settings.seed >>> 0,
+        tick: 0,
+        // Initial stop queues already use resident indices as their arrival order.
+        sequence: settings.residentCount,
+        completedTrips: 0,
+        completedTransitTrips: 0,
+        selectedEntity: undefined,
+        carsMoved: 0,
+      };
+      const runtimeContext = getContext();
+
+      for (const resident of residentEntities) {
+        spatial.update(resident);
+        travelAI.add(resident);
+        yield* recordBuildOperation(progress, 'resident-index');
+      }
+
+      for (const resident of residentEntities) {
+        updateTravelUtility(runtimeContext, resident, map);
+        travelAI.request(resident, TravelChoiceChannel);
+        yield* recordBuildOperation(progress, 'resident-travel-requests');
+      }
+
+      runtimeTransferred = true;
+      return {
+        world: ecs,
+        context: runtimeContext,
+      };
+    } finally {
+      if (!runtimeTransferred) {
+        travelAI.dispose();
+        spatial.dispose();
+        ecs.dispose();
       }
     }
-
-    contextRef.current = {
-      nodesById,
-      roadNodesByPosition,
-      edgesById,
-      crosswalksById,
-      nodeEntities,
-      stopEntities,
-      busEntities,
-      residentEntities,
-      residentRows: new Map(
-        residentEntities.map((entity) => {
-          return [entity.id, { entity, data: entity.ref(ResidentData) }] as const;
-        }),
-      ),
-      carEntities,
-      walkRoutes,
-      walkEdgesByFrom,
-      walkEdgesByPair,
-      roadEdgesById: new Map(
-        map.edges.filter((edge) => edge.mode === 'road').map((edge) => [edge.id, edge]),
-      ),
-      busRoutePoints: map.stops.map((_stop, index) => createBusLaneRoutePoints(map, index)),
-      carPlans,
-      trafficPaths: new Map(),
-      preparedTrafficPaths: new WeakMap(),
-      exposedResidents: [],
-      crowdReady: false,
-      pedestrianCrowd: createPedestrianCrowdIndex(1.5),
-      waitWatchdog: createWaitWatchdog(30, 3),
-      pedestrianQueueSlots: initialQueueSlots,
-      crossingOccupancy: new Map(
-        map.crosswalks.map((crosswalk) => [
-          crosswalk.id,
-          { waitingCount: 0, crossingCount: 0, requestCount: 0 },
-        ]),
-      ),
-      requestedCrosswalks: [],
-      activeCrosswalks: [],
-      downstreamBlocked: new Set(),
-      junctionWaitReasons: new Map(),
-      junctionStopDistances: new Map(),
-      spatial,
-      travelAI,
-      runtime: settings,
-      junctionDecisions: new Map(),
-      randomState: settings.seed >>> 0,
-      tick: 0,
-      // Initial stop queues already use resident indices as their arrival order.
-      sequence: settings.residentCount,
-      completedTrips: 0,
-      completedTransitTrips: 0,
-      selectedEntity: undefined,
-      carsMoved: 0,
-    };
-    const runtimeContext = getContext();
-
-    for (const resident of residentEntities) {
-      spatial.update(resident);
-      travelAI.add(resident);
-    }
-
-    for (const resident of residentEntities) {
-      updateTravelUtility(runtimeContext, resident, map);
-      travelAI.request(resident, TravelChoiceChannel);
-    }
-
-    return {
-      world: ecs,
-      context: runtimeContext,
-    };
   };
 
-  const replaceRuntime = (settings: RuntimeConfig): void => {
+  const replaceRuntime = (settings: RuntimeConfig, mapOverride?: CityMap): void => {
+    const nextMap = resolveSimulationMap(settings, mapOverride);
+    const created = drainRuntimeGenerator(
+      createRuntime(settings, nextMap, createBuildProgressState()),
+    );
+
     if (world) {
       context.travelAI.dispose();
       context.spatial.dispose();
       world.dispose();
     }
     runtime = settings;
-    map = createFixedCityMap(settings.stopCount, settings.citySize, settings.seed);
+    map = nextMap;
     accumulator = 0;
-    const created = createRuntime(settings);
     world = created.world;
     context = created.context;
   };
 
-  const initial = createRuntime(runtime);
+  const initial = yield* createRuntime(runtime, map, generationProgress);
   world = initial.world;
   context = initial.context;
 
@@ -616,13 +800,14 @@ export function createCitySimulation(config: CitySimulationConfig = {}): CitySim
       ensureActive();
       world.update(runtime.fixedStepSeconds);
     },
-    reset(partialConfig = {}) {
+    reset(partialConfig = {}, mapOverride) {
       ensureActive();
-      replaceRuntime(normalizeConfig({ ...runtime, ...partialConfig }));
+      replaceRuntime(normalizeConfig({ ...runtime, ...partialConfig }), mapOverride);
     },
     readFrame() {
       ensureActive();
       const alpha = Math.max(0, Math.min(1, accumulator / runtime.fixedStepSeconds));
+      world.render(alpha);
       const selection = context.selectedEntity
         ? context.selectedEntity.kind + ':' + context.selectedEntity.id
         : '';
@@ -1074,390 +1259,7 @@ function moveResidents(
   }
 }
 
-/** Resolves car and bus requests at each unsignalized road junction. */
-function resolveJunctionTraffic(
-  context: SimulationContext,
-  map: CityMap,
-): Map<string, 'yield' | 'enter' | 'inside'> {
-  const edgeById = context.roadEdgesById;
-  const intentsByJunction = new Map<string, JunctionIntent[]>();
-
-  for (const entity of context.carEntities) {
-    if (!entity.isAlive) {
-      continue;
-    }
-    const data = entity.ref(CarData);
-
-    if ((data.insideJunction || data.reservationGranted) && data.reservationNodeId) {
-      addJunctionIntent(intentsByJunction, data.reservationNodeId, {
-        vehicleId: String(entity.id),
-        arrivalTick: data.arrivalTick < 0 ? context.tick : data.arrivalTick,
-        approachDirection: data.reservationApproach,
-        exitDirection: data.reservationExit,
-        stopped: false,
-        inside: true,
-      });
-      continue;
-    }
-
-    const edge = edgeById.get(data.roadEdgeId);
-    const nextEdge = edgeById.get(data.nextRoadEdgeId);
-
-    if (!edge || !nextEdge) {
-      continue;
-    }
-
-    const distanceToJunction =
-      getRoadEdgeLength(map, edge, context.nodesById) * (1 - data.edgeProgress);
-
-    if (
-      distanceToJunction <=
-      getJunctionStopLineDistance(context, map, edge.to, 'car') + STOP_LINE_EPSILON
-    ) {
-      if (data.arrivalTick < 0) {
-        data.arrivalTick = context.tick;
-      }
-      addJunctionIntent(intentsByJunction, edge.to, {
-        vehicleId: String(entity.id),
-        arrivalTick: data.arrivalTick,
-        approachDirection: directionOfRoadEdge(map, edge, context.nodesById),
-        exitDirection: directionOfRoadEdge(map, nextEdge, context.nodesById),
-        stopped: data.stopped,
-        inside: false,
-      });
-    } else {
-      data.arrivalTick = -1;
-      data.stallSinceTick = -1;
-    }
-  }
-
-  for (const entity of context.busEntities) {
-    if (!entity.isAlive) {
-      continue;
-    }
-    const data = entity.ref(BusData);
-
-    if ((data.insideJunction || data.reservationGranted) && data.reservationNodeId) {
-      addJunctionIntent(intentsByJunction, data.reservationNodeId, {
-        vehicleId: String(entity.id),
-        arrivalTick: data.arrivalTick < 0 ? context.tick : data.arrivalTick,
-        approachDirection: data.reservationApproach,
-        exitDirection: data.reservationExit,
-        stopped: false,
-        inside: true,
-      });
-      continue;
-    }
-
-    const approach = findBusJunctionApproach(context, map, data, 3.5);
-
-    if (
-      !approach ||
-      data.atStop ||
-      approach.distance >
-        getJunctionStopLineDistance(context, map, approach.nodeId, 'bus') + 0.05 ||
-      approach.distance < 0
-    ) {
-      data.arrivalTick = -1;
-      data.stallSinceTick = -1;
-      continue;
-    }
-
-    if (data.arrivalTick < 0) {
-      data.arrivalTick = context.tick;
-    }
-    addJunctionIntent(intentsByJunction, approach.nodeId, {
-      vehicleId: String(entity.id),
-      arrivalTick: data.arrivalTick,
-      approachDirection: approach.approachDirection,
-      exitDirection: approach.exitDirection,
-      stopped: data.yielding,
-      inside: false,
-    });
-  }
-
-  const decisions = new Map<string, 'yield' | 'enter' | 'inside'>();
-  context.downstreamBlocked.clear();
-  context.junctionWaitReasons.clear();
-
-  for (const intents of intentsByJunction.values()) {
-    const junctionId = intents[0]?.inside
-      ? (context.carEntities
-          .find((entity) => String(entity.id) === intents[0]?.vehicleId)
-          ?.read(CarData).reservationNodeId ??
-        context.busEntities
-          .find((entity) => String(entity.id) === intents[0]?.vehicleId)
-          ?.read(BusData).reservationNodeId)
-      : findJunctionForIntents(context, map, intents);
-
-    const safeIntents = intents.filter((intent) => {
-      if (intent.inside) {
-        return true;
-      }
-
-      if (
-        context.activeCrosswalks.some(
-          (crosswalk) =>
-            crosswalk.junctionNodeId === junctionId &&
-            vehicleRouteCrossesCrosswalk(context, map, Number(intent.vehicleId), crosswalk),
-        )
-      ) {
-        context.junctionWaitReasons.set(intent.vehicleId, 'pedestrian');
-        return false;
-      }
-      const downstreamRoom = hasDownstreamRoom(context, map, intent.vehicleId);
-
-      if (!downstreamRoom) {
-        context.downstreamBlocked.add(intent.vehicleId);
-        context.junctionWaitReasons.set(intent.vehicleId, 'downstream');
-      }
-
-      return downstreamRoom;
-    });
-    const arbitration = arbitrateJunction(safeIntents);
-    const oldestStalled = safeIntents
-      .filter((intent) => {
-        const stallSinceTick = getVehicleStallSinceTick(context, intent.vehicleId);
-        return (
-          !intent.inside &&
-          (context.waitWatchdog.isRecovering(Number(intent.vehicleId)) ||
-            (stallSinceTick >= 0 && context.tick - stallSinceTick >= 90))
-        );
-      })
-      .sort((left, right) => {
-        const leftStallTick = getVehicleStallSinceTick(context, left.vehicleId);
-        const rightStallTick = getVehicleStallSinceTick(context, right.vehicleId);
-        return (
-          Number(context.waitWatchdog.isRecovering(Number(right.vehicleId))) -
-            Number(context.waitWatchdog.isRecovering(Number(left.vehicleId))) ||
-          leftStallTick - rightStallTick ||
-          left.arrivalTick - right.arrivalTick ||
-          left.vehicleId.localeCompare(right.vehicleId)
-        );
-      })[0];
-
-    for (const intent of intents) {
-      decisions.set(intent.vehicleId, 'yield');
-    }
-
-    if (oldestStalled) {
-      for (const decision of arbitration) {
-        if (decision.action === 'inside') {
-          decisions.set(decision.vehicleId, 'inside');
-        }
-      }
-      const insideIntents = safeIntents.filter((intent) => intent.inside);
-
-      if (!insideIntents.some((inside) => junctionPathsConflict(oldestStalled, inside))) {
-        decisions.set(oldestStalled.vehicleId, 'enter');
-        markDeadlockRelease(context, oldestStalled.vehicleId);
-      }
-    } else {
-      for (const decision of arbitration) {
-        decisions.set(decision.vehicleId, decision.action);
-      }
-    }
-
-    for (const intent of intents) {
-      if (
-        decisions.get(intent.vehicleId) !== 'yield' ||
-        context.junctionWaitReasons.has(intent.vehicleId)
-      ) {
-        continue;
-      }
-      const occupied = safeIntents.some(
-        (other) => other.inside && junctionPathsConflict(intent, other),
-      );
-      const priority = occupied
-        ? undefined
-        : safeIntents
-            .map((other) => getPriorityYieldReason(intent, other))
-            .find((reason) => reason !== undefined);
-      context.junctionWaitReasons.set(
-        intent.vehicleId,
-        occupied ? 'junction-occupied' : (priority ?? 'junction-occupied'),
-      );
-    }
-  }
-  return decisions;
-}
-
 /** Moves buses along the directed four-stop loop. */
-function moveBuses(
-  context: SimulationContext,
-  world: SimulationWorld,
-  map: CityMap,
-  dt: number,
-  decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
-): void {
-  const buses = world.query(all(Position, BusData)).iterate();
-
-  for (const entity of buses) {
-    const bus = entity.ref(BusData);
-
-    if (bus.atStop) {
-      bus.waitReason = undefined;
-      bus.dwellRemaining -= dt;
-
-      if (bus.dwellRemaining <= 0) {
-        bus.atStop = false;
-        bus.edgeProgress = 0;
-        bus.nextRouteIndex = (bus.routeIndex + 1) % map.stops.length;
-      }
-      continue;
-    }
-
-    const from = map.stops[bus.routeIndex];
-    const to = map.stops[bus.nextRouteIndex];
-
-    if (!from || !to) {
-      continue;
-    }
-
-    const points = getCachedBusRoutePoints(context, map, bus.routeIndex);
-    const length = getPolylineLength(points);
-    const routeDistance = length * bus.edgeProgress;
-    const approach = findBusJunctionApproach(context, map, bus, 3.5);
-    let moveDistance = context.runtime.busSpeed * dt;
-    let yielding = false;
-    let waitReason: VehicleWaitReason | undefined = context.downstreamBlocked.has(String(entity.id))
-      ? 'downstream'
-      : undefined;
-
-    if (
-      bus.insideJunction &&
-      routeDistance - bus.reservationDistance >=
-        getJunctionStopLineDistance(context, map, bus.reservationNodeId, 'bus')
-    ) {
-      bus.insideJunction = false;
-      bus.reservationGranted = false;
-      bus.reservationNodeId = '';
-      bus.arrivalTick = -1;
-      bus.stallSinceTick = -1;
-    }
-
-    const decision = decisions.get(String(entity.id));
-
-    if (approach && decision === 'enter' && !bus.insideJunction) {
-      bus.reservationGranted = true;
-      bus.reservationNodeId = approach.nodeId;
-      bus.reservationApproach = approach.approachDirection;
-      bus.reservationExit = approach.exitDirection;
-    }
-
-    if (
-      bus.reservationGranted &&
-      !bus.insideJunction &&
-      !context.waitWatchdog.isRecovering(entity.id) &&
-      context.requestedCrosswalks.some(
-        (crosswalk) =>
-          crosswalk.junctionNodeId === bus.reservationNodeId &&
-          vehicleRouteCrossesCrosswalk(context, map, entity.id, crosswalk),
-      )
-    ) {
-      bus.reservationGranted = false;
-      bus.reservationNodeId = '';
-      bus.arrivalTick = -1;
-      waitReason = 'pedestrian';
-    }
-
-    const hasReservation = bus.reservationGranted && bus.reservationNodeId === approach?.nodeId;
-
-    if (approach && !hasReservation && !bus.insideJunction) {
-      const stopLineDistance = getJunctionStopLineDistance(context, map, approach.nodeId, 'bus');
-      moveDistance = Math.min(moveDistance, Math.max(0, approach.distance - stopLineDistance));
-      yielding = true;
-      waitReason ??= context.junctionWaitReasons.get(String(entity.id)) ?? 'junction-occupied';
-    }
-
-    const busPath = getRemainingPolylinePoints(points, routeDistance, entity.read(Position));
-    for (const crosswalk of context.requestedCrosswalks) {
-      if (
-        context.waitWatchdog.isRecovering(entity.id) &&
-        !context.activeCrosswalks.includes(crosswalk)
-      ) {
-        continue;
-      }
-      if (bus.insideJunction) {
-        continue;
-      }
-      const crossingDistance = distanceToCrosswalk(busPath, crosswalk);
-      if (crossingDistance === undefined) {
-        continue;
-      }
-      const limit = Math.max(0, crossingDistance - BUS_HALF_LENGTH - CROSSWALK_STOP_MARGIN);
-      if (limit + STOP_LINE_EPSILON < moveDistance) {
-        moveDistance = Math.min(moveDistance, limit);
-        yielding = true;
-        waitReason = 'pedestrian';
-      }
-    }
-
-    const followingDistance = constrainMoveForTrafficLeader(
-      context,
-      map,
-      entity,
-      getRemainingPolylinePoints(points, routeDistance, entity.read(Position)),
-      moveDistance,
-      BUS_HALF_LENGTH,
-    );
-    if (followingDistance + 0.0001 < moveDistance) {
-      moveDistance = followingDistance;
-      yielding = true;
-      waitReason = 'downstream';
-    }
-
-    bus.yielding = yielding;
-    bus.waitReason = bus.deadlockReleaseTick === context.tick ? 'deadlock-release' : waitReason;
-
-    if (
-      approach &&
-      approach.distance <= getJunctionStopLineDistance(context, map, approach.nodeId, 'bus') + 0.4
-    ) {
-      if (moveDistance <= 0.0001) {
-        if (bus.stallSinceTick < 0) {
-          bus.stallSinceTick = context.tick;
-        }
-      } else {
-        bus.stallSinceTick = -1;
-      }
-    } else {
-      bus.stallSinceTick = -1;
-    }
-
-    const nextRouteDistance = Math.min(length, routeDistance + moveDistance);
-
-    if (
-      approach &&
-      (decision === 'enter' || (hasReservation && decision === 'inside')) &&
-      routeDistance < approach.routeDistance &&
-      nextRouteDistance >= approach.routeDistance
-    ) {
-      bus.insideJunction = true;
-      bus.reservationGranted = false;
-      bus.reservationNodeId = approach.nodeId;
-      bus.reservationApproach = approach.approachDirection;
-      bus.reservationExit = approach.exitDirection;
-      bus.reservationDistance = approach.routeDistance;
-    }
-
-    bus.edgeProgress = nextRouteDistance / length;
-    const routePosition = pointOnPolyline(points, nextRouteDistance);
-    if (moveDistance > 0) {
-      const direction = directionOnPolyline(points, nextRouteDistance);
-      bus.rotationY = rotationYFromPlanarDirection(direction);
-    }
-    const position = entity.ref(Position);
-    position.x = routePosition.x;
-    position.y = routePosition.y;
-
-    if (bus.edgeProgress >= 1) {
-      bus.routeIndex = bus.nextRouteIndex;
-      bus.atStop = true;
-      bus.dwellRemaining = context.runtime.stopDwellSeconds;
-    }
-  }
-}
 
 /** Keeps riding resident positions attached to the authoritative bus position. */
 function syncPassengersToBuses(context: SimulationContext, world: SimulationWorld): void {
@@ -1637,410 +1439,6 @@ function directionOnPolyline(points: readonly Point2[], routeDistance: number): 
   return { x: 1, y: 0 };
 }
 
-/** Moves cars around the one-way road loop with signals and a safe following gap. */
-function moveCars(
-  context: SimulationContext,
-  world: SimulationWorld,
-  map: CityMap,
-  dt: number,
-  decisions: ReadonlyMap<string, 'yield' | 'enter' | 'inside'>,
-): void {
-  const cars = context.carEntities
-    .filter((entity) => entity.isAlive)
-    .map((entity) => ({
-      entity,
-      data: entity.read(CarData),
-      position: entity.read(Position),
-    }))
-    .sort((left, right) => left.entity.id - right.entity.id);
-
-  if (cars.length === 0) {
-    return;
-  }
-
-  const roadEdges = [...context.roadEdgesById.values()];
-  const edgeById = context.roadEdgesById;
-  const speedDistance = 6.1 * dt;
-  const desiredMoves = new Map<number, number>();
-
-  for (const car of cars) {
-    const data = car.entity.ref(CarData);
-    const edge = edgeById.get(data.roadEdgeId);
-    const nextEdge = edgeById.get(data.nextRoadEdgeId);
-
-    if (data.turnProgress >= 0) {
-      const followingDistance = constrainMoveForTrafficLeader(
-        context,
-        map,
-        car.entity,
-        createCarRemainingRoutePoints(context, map, data, car.position),
-        speedDistance * data.speedMultiplier,
-        CAR_HALF_LENGTH,
-      );
-      desiredMoves.set(car.entity.id, followingDistance);
-      data.yielding = followingDistance + 0.0001 < speedDistance * data.speedMultiplier;
-      data.waitReason = data.yielding ? 'downstream' : undefined;
-      continue;
-    }
-
-    if (!edge || !nextEdge) {
-      desiredMoves.set(car.entity.id, 0);
-      continue;
-    }
-
-    const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
-    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
-    const decision = decisions.get(String(car.entity.id));
-    let moveDistance = speedDistance * data.speedMultiplier;
-    let yielding = false;
-    let waitReason: VehicleWaitReason | undefined = context.downstreamBlocked.has(
-      String(car.entity.id),
-    )
-      ? 'downstream'
-      : undefined;
-
-    if (decision === 'enter' && !data.insideJunction) {
-      data.reservationGranted = true;
-      data.reservationNodeId = edge.to;
-      data.reservationApproach = directionOfRoadEdge(map, edge, context.nodesById);
-      data.reservationExit = directionOfRoadEdge(map, nextEdge, context.nodesById);
-    }
-
-    if (
-      data.reservationGranted &&
-      !data.insideJunction &&
-      !context.waitWatchdog.isRecovering(car.entity.id) &&
-      context.requestedCrosswalks.some(
-        (crosswalk) =>
-          crosswalk.junctionNodeId === data.reservationNodeId &&
-          vehicleRouteCrossesCrosswalk(context, map, car.entity.id, crosswalk),
-      )
-    ) {
-      data.reservationGranted = false;
-      data.reservationNodeId = '';
-      data.arrivalTick = -1;
-      waitReason = 'pedestrian';
-    }
-
-    const hasReservation = data.reservationGranted && data.reservationNodeId === edge.to;
-
-    const junctionStopLineDistance = getJunctionStopLineDistance(context, map, edge.to, 'car');
-
-    if (distanceToJunction <= junctionStopLineDistance && !hasReservation && !data.insideJunction) {
-      moveDistance = Math.min(
-        moveDistance,
-        Math.max(0, distanceToJunction - junctionStopLineDistance),
-      );
-      yielding = true;
-      waitReason ??= context.junctionWaitReasons.get(String(car.entity.id)) ?? 'junction-occupied';
-    }
-
-    const carPath = createCarRemainingRoutePoints(context, map, data, car.position);
-    for (const crosswalk of context.requestedCrosswalks) {
-      if (
-        context.waitWatchdog.isRecovering(car.entity.id) &&
-        !context.activeCrosswalks.includes(crosswalk)
-      ) {
-        continue;
-      }
-      if (data.insideJunction) {
-        continue;
-      }
-      const crossingDistance = distanceToCrosswalk(carPath, crosswalk);
-      if (crossingDistance === undefined) {
-        continue;
-      }
-      const limit = Math.max(0, crossingDistance - CAR_HALF_LENGTH - CROSSWALK_STOP_MARGIN);
-      if (limit + STOP_LINE_EPSILON < moveDistance) {
-        moveDistance = Math.min(moveDistance, limit);
-        yielding = true;
-        waitReason = 'pedestrian';
-      }
-    }
-
-    for (const leader of cars) {
-      if (leader.entity.id === car.entity.id || leader.data.roadEdgeId !== data.roadEdgeId) {
-        continue;
-      }
-
-      if (leader.data.edgeProgress > data.edgeProgress) {
-        const gap = (leader.data.edgeProgress - data.edgeProgress) * edgeLength;
-        const leaderLimit = Math.max(0, gap - 1.6);
-        if (leaderLimit + STOP_LINE_EPSILON < moveDistance) {
-          yielding = true;
-          waitReason = 'following';
-        }
-        moveDistance = Math.min(moveDistance, leaderLimit);
-      }
-    }
-
-    const followingDistance = constrainMoveForTrafficLeader(
-      context,
-      map,
-      car.entity,
-      createCarRemainingRoutePoints(context, map, data, car.position),
-      moveDistance,
-      CAR_HALF_LENGTH,
-    );
-    if (followingDistance + 0.0001 < moveDistance) {
-      moveDistance = followingDistance;
-      yielding = true;
-      waitReason = 'downstream';
-    }
-
-    desiredMoves.set(car.entity.id, moveDistance);
-    data.yielding = yielding;
-    data.waitReason = data.deadlockReleaseTick === context.tick ? 'deadlock-release' : waitReason;
-
-    if (distanceToJunction <= junctionStopLineDistance + 0.4) {
-      if (moveDistance <= 0.0001) {
-        if (data.stallSinceTick < 0) {
-          data.stallSinceTick = context.tick;
-        }
-      } else {
-        data.stallSinceTick = -1;
-      }
-    } else {
-      data.stallSinceTick = -1;
-    }
-  }
-
-  context.carsMoved = 0;
-
-  for (const car of cars) {
-    const data = car.entity.ref(CarData);
-    const edge = edgeById.get(data.roadEdgeId);
-    const nextEdge = edgeById.get(data.nextRoadEdgeId);
-    const moveDistance = desiredMoves.get(car.entity.id) ?? 0;
-
-    if (!edge || !nextEdge) {
-      continue;
-    }
-
-    if (data.turnProgress >= 0) {
-      const turnPath = createVehicleTurnPath(map, edge, nextEdge, data.lane, context.nodesById);
-      const turnLength = getPolylineLength(turnPath);
-      data.turnProgress += moveDistance;
-
-      if (data.turnProgress >= turnLength) {
-        const distanceAfterTurn = data.turnProgress - turnLength;
-        data.previousNodeId = nextEdge.from;
-        data.roadEdgeId = nextEdge.id;
-        data.edgeProgress = Math.min(
-          1,
-          (CAR_TURN_EXIT_DISTANCE + distanceAfterTurn) /
-            getRoadEdgeLength(map, nextEdge, context.nodesById),
-        );
-        data.turnProgress = -1;
-        data.insideJunction = false;
-        data.reservationNodeId = '';
-        data.arrivalTick = -1;
-        data.stallSinceTick = -1;
-        data.nextRoadEdgeId = advanceCarRoutePlan(context, roadEdges, car.entity.id, nextEdge);
-        const currentEdge = edgeById.get(data.roadEdgeId);
-        const nextPosition = currentEdge
-          ? positionOnRoadEdge(map, currentEdge, data.edgeProgress, data.lane, context.nodesById)
-          : undefined;
-        const nextDirection = currentEdge
-          ? directionVectorOfRoadEdge(map, currentEdge, context.nodesById)
-          : undefined;
-        if (nextPosition && nextDirection) {
-          car.entity.ref(Position).x = nextPosition.x;
-          car.entity.ref(Position).y = nextPosition.y;
-          data.rotationY = rotationYFromPlanarDirection(nextDirection);
-        }
-      } else {
-        const turnPosition = pointOnPolyline(turnPath, data.turnProgress);
-        const turnDirection = directionOnPolyline(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnPosition.x;
-        car.entity.ref(Position).y = turnPosition.y;
-        data.rotationY = rotationYFromPlanarDirection(turnDirection);
-      }
-
-      data.stopped = moveDistance <= 0.0001;
-      if (moveDistance > 0) {
-        context.carsMoved++;
-      }
-      continue;
-    }
-
-    const edgeLength = getRoadEdgeLength(map, edge, context.nodesById);
-    const distanceToJunction = edgeLength * (1 - data.edgeProgress);
-    const remainingMove = moveDistance;
-    const enteredTurn =
-      data.reservationGranted &&
-      distanceToJunction - remainingMove <= CAR_TURN_ENTRY_DISTANCE &&
-      !data.insideJunction;
-
-    if (enteredTurn) {
-      data.turnProgress = Math.max(0, CAR_TURN_ENTRY_DISTANCE - distanceToJunction + remainingMove);
-      data.insideJunction = true;
-      data.reservationGranted = false;
-      data.reservationNodeId = edge.to;
-      data.reservationApproach = directionOfRoadEdge(map, edge, context.nodesById);
-      data.reservationExit = directionOfRoadEdge(map, nextEdge, context.nodesById);
-    } else {
-      data.edgeProgress += remainingMove / edgeLength;
-    }
-
-    if (data.turnProgress >= 0) {
-      const turnPath = createVehicleTurnPath(map, edge, nextEdge, data.lane, context.nodesById);
-      const turnLength = getPolylineLength(turnPath);
-
-      if (data.turnProgress >= turnLength) {
-        const distanceAfterTurn = data.turnProgress - turnLength;
-        data.previousNodeId = nextEdge.from;
-        data.roadEdgeId = nextEdge.id;
-        data.edgeProgress = Math.min(
-          1,
-          (CAR_TURN_EXIT_DISTANCE + distanceAfterTurn) /
-            getRoadEdgeLength(map, nextEdge, context.nodesById),
-        );
-        data.turnProgress = -1;
-        data.insideJunction = false;
-        data.reservationNodeId = '';
-        data.arrivalTick = -1;
-        data.stallSinceTick = -1;
-        data.nextRoadEdgeId = advanceCarRoutePlan(context, roadEdges, car.entity.id, nextEdge);
-        const currentEdge = edgeById.get(data.roadEdgeId);
-        const nextPosition = currentEdge
-          ? positionOnRoadEdge(map, currentEdge, data.edgeProgress, data.lane, context.nodesById)
-          : undefined;
-        const nextDirection = currentEdge
-          ? directionVectorOfRoadEdge(map, currentEdge, context.nodesById)
-          : undefined;
-        if (nextPosition && nextDirection) {
-          car.entity.ref(Position).x = nextPosition.x;
-          car.entity.ref(Position).y = nextPosition.y;
-          data.rotationY = rotationYFromPlanarDirection(nextDirection);
-        }
-      } else {
-        const turnPosition = pointOnPolyline(turnPath, data.turnProgress);
-        const turnDirection = directionOnPolyline(turnPath, data.turnProgress);
-        car.entity.ref(Position).x = turnPosition.x;
-        car.entity.ref(Position).y = turnPosition.y;
-        data.rotationY = rotationYFromPlanarDirection(turnDirection);
-      }
-
-      data.stopped = moveDistance <= 0.0001;
-      if (moveDistance > 0) {
-        context.carsMoved++;
-      }
-      continue;
-    }
-
-    const currentEdge = edgeById.get(data.roadEdgeId);
-
-    if (!currentEdge) {
-      continue;
-    }
-
-    const currentLength = getRoadEdgeLength(map, currentEdge, context.nodesById);
-
-    if (data.insideJunction && data.edgeProgress * currentLength >= 2.4) {
-      data.insideJunction = false;
-      data.reservationGranted = false;
-      data.reservationNodeId = '';
-      data.arrivalTick = -1;
-      data.stallSinceTick = -1;
-    }
-
-    const position = positionOnRoadEdge(
-      map,
-      currentEdge,
-      data.edgeProgress,
-      data.lane,
-      context.nodesById,
-    );
-    car.entity.ref(Position).x = position.x;
-    car.entity.ref(Position).y = position.y;
-    if (moveDistance > 0) {
-      const direction = directionVectorOfRoadEdge(map, currentEdge, context.nodesById);
-      data.rotationY = rotationYFromPlanarDirection(direction);
-    }
-    car.entity.ref(CarData).stopped = moveDistance <= 0.0001;
-
-    if (moveDistance > 0) {
-      context.carsMoved++;
-    }
-  }
-  void world;
-}
-
-function addJunctionIntent(
-  intentsByJunction: Map<string, JunctionIntent[]>,
-  junctionId: string,
-  intent: JunctionIntent,
-): void {
-  const intents = intentsByJunction.get(junctionId) ?? [];
-  intents.push(intent);
-  intentsByJunction.set(junctionId, intents);
-}
-
-function advanceCarRoutePlan(
-  context: SimulationContext,
-  roadEdges: readonly CityMap['edges'][number][],
-  carId: number,
-  traversedEdge: CityMap['edges'][number],
-): string {
-  const existing = context.carPlans.get(carId);
-  let plan: CarRoutePlan | undefined;
-  if (
-    existing &&
-    existing.edgeIds[existing.cursor + 1] === traversedEdge.id &&
-    traversedEdge.to !== existing.goalNodeId
-  ) {
-    plan = { ...existing, cursor: existing.cursor + 1 };
-  } else {
-    const next = chooseRoadDestinationPlan(roadEdges, traversedEdge, () => nextRandom(context));
-    plan = next ? { ...next, cursor: 0 } : undefined;
-  }
-  if (!plan) {
-    context.carPlans.delete(carId);
-    return (
-      chooseNextRoadEdge(roadEdges, traversedEdge.to, traversedEdge.from, () => nextRandom(context))
-        ?.id ?? ''
-    );
-  }
-  context.carPlans.set(carId, plan);
-  return plan.edgeIds[plan.cursor + 1] ?? '';
-}
-
-function findJunctionForIntents(
-  context: SimulationContext,
-  map: CityMap,
-  intents: readonly JunctionIntent[],
-): string | undefined {
-  const first = intents[0];
-
-  if (!first) {
-    return undefined;
-  }
-
-  const vehicleId = Number(first.vehicleId);
-  const car = context.carEntities.find((entity) => entity.id === vehicleId);
-
-  if (car) {
-    const data = car.read(CarData);
-    const edge = context.roadEdgesById.get(data.roadEdgeId);
-    return data.insideJunction || data.reservationGranted ? data.reservationNodeId : edge?.to;
-  }
-
-  const bus = context.busEntities.find((entity) => entity.id === vehicleId);
-
-  if (bus) {
-    const data = bus.read(BusData);
-
-    if (data.insideJunction || data.reservationGranted) {
-      return data.reservationNodeId;
-    }
-
-    return findBusJunctionApproach(context, map, data, 3.5)?.nodeId;
-  }
-
-  return undefined;
-}
-
 /** Requires enough space on the actual exit lane for a car or bus to clear the crossing. */
 function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: string): boolean {
   const id = Number(vehicleId);
@@ -2074,7 +1472,7 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
     exitDirection = directionVectorOfRoadEdge(map, edge, context.nodesById);
   } else if (bus) {
     const data = bus.read(BusData);
-    const approach = findBusJunctionApproach(context, map, data, 3.5);
+    const approach = findBusJunctionApproach(context, map, data, busRouteGeometry, 3.5);
     if (!approach) {
       return true;
     }
@@ -2120,129 +1518,6 @@ function hasDownstreamRoom(context: SimulationContext, map: CityMap, vehicleId: 
     }
   }
   return true;
-}
-
-function getVehicleStallSinceTick(context: SimulationContext, vehicleId: string): number {
-  const numericId = Number(vehicleId);
-  const car = context.carEntities.find((entity) => entity.id === numericId);
-
-  if (car) {
-    return car.read(CarData).stallSinceTick;
-  }
-
-  const bus = context.busEntities.find((entity) => entity.id === numericId);
-  return bus?.read(BusData).stallSinceTick ?? -1;
-}
-
-function markDeadlockRelease(context: SimulationContext, vehicleId: string): void {
-  const numericId = Number(vehicleId);
-  const car = context.carEntities.find((entity) => entity.id === numericId);
-
-  if (car) {
-    car.ref(CarData).deadlockReleaseTick = context.tick;
-    return;
-  }
-
-  const bus = context.busEntities.find((entity) => entity.id === numericId);
-
-  if (bus) {
-    bus.ref(BusData).deadlockReleaseTick = context.tick;
-  }
-}
-
-function findBusJunctionApproach(
-  context: SimulationContext,
-  map: CityMap,
-  bus: Readonly<{ routeIndex: number; edgeProgress: number }>,
-  maximumDistance = 2.5,
-):
-  | {
-      nodeId: string;
-      distance: number;
-      routeDistance: number;
-      approachDirection: CardinalDirection;
-      exitDirection: CardinalDirection;
-    }
-  | undefined {
-  const points = getCachedBusRoutePoints(context, map, bus.routeIndex);
-  const routeDistance = getPolylineLength(points) * bus.edgeProgress;
-  const rawPoints = getBusRoutePoints(map, bus.routeIndex);
-  let closest:
-    | {
-        nodeId: string;
-        distance: number;
-        routeDistance: number;
-        approachDirection: CardinalDirection;
-        exitDirection: CardinalDirection;
-      }
-    | undefined;
-
-  for (let index = 1; index < rawPoints.length - 1; index++) {
-    const previous = rawPoints[index - 1];
-    const junction = rawPoints[index];
-    const next = rawPoints[index + 1];
-
-    if (!previous || !junction || !next) {
-      continue;
-    }
-
-    const roadNode = context.roadNodesByPosition.get(`${junction.x},${junction.y}`);
-
-    if (!roadNode) {
-      continue;
-    }
-
-    let distanceFromStart = 0;
-    let nearestRouteDistance = 0;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    for (let pointIndex = 0; pointIndex < points.length; pointIndex++) {
-      const sample = points[pointIndex];
-      if (!sample) {
-        continue;
-      }
-      const candidateDistance = distance(sample, junction);
-      if (candidateDistance < nearestDistance) {
-        nearestDistance = candidateDistance;
-        nearestRouteDistance = distanceFromStart;
-      }
-      const following = points[pointIndex + 1];
-      if (following) {
-        distanceFromStart += distance(sample, following);
-      }
-    }
-
-    const distanceToJunction = nearestRouteDistance + nearestDistance - routeDistance;
-
-    if (
-      nearestDistance > 1.8 ||
-      distanceToJunction < 0 ||
-      distanceToJunction > maximumDistance ||
-      (closest && closest.distance <= distanceToJunction)
-    ) {
-      continue;
-    }
-
-    closest = {
-      nodeId: roadNode.id,
-      distance: distanceToJunction,
-      routeDistance: nearestRouteDistance,
-      approachDirection: directionBetweenPoints(previous, junction),
-      exitDirection: directionBetweenPoints(junction, next),
-    };
-  }
-
-  return closest;
-}
-
-function directionBetweenPoints(from: Point2, to: Point2): CardinalDirection {
-  const deltaX = to.x - from.x;
-  const deltaY = to.y - from.y;
-
-  if (Math.abs(deltaX) > Math.abs(deltaY)) {
-    return deltaX > 0 ? 'east' : 'west';
-  }
-
-  return deltaY > 0 ? 'north' : 'south';
 }
 
 /** Rebuilds per-crosswalk requests once after all resident stage transitions. */
@@ -3666,6 +2941,27 @@ function assertFiniteNonNegative(value: number, name: string): void {
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${name} must be finite and non-negative`);
   }
+}
+
+/** Uses a supplied generated map after validating its config-dependent shape. */
+function resolveSimulationMap(settings: RuntimeConfig, mapOverride?: CityMap): CityMap {
+  if (!mapOverride) {
+    return createFixedCityMap(settings.stopCount, settings.citySize, settings.seed);
+  }
+
+  if (mapOverride.citySize !== settings.citySize) {
+    throw new RangeError('City map size does not match the normalized simulation config.');
+  }
+
+  if (mapOverride.stops.length !== settings.stopCount) {
+    throw new RangeError('City map stop count does not match the normalized simulation config.');
+  }
+
+  if (mapOverride.seed !== undefined && mapOverride.seed !== settings.seed) {
+    throw new RangeError('City map seed does not match the normalized simulation config.');
+  }
+
+  return mapOverride;
 }
 
 /** Computes distance between two planar positions. */
