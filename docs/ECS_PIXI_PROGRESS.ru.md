@@ -181,6 +181,8 @@ B3 car executor использует общий `advancePath`, а `PathFollowing
 Shared movement владеет `Position`/`PreviousPosition` и `Rotation`/`PreviousRotation` машин и автобусов с общей history system; общий line sampling используется только на автомобильных поворотах, остальное движение и маршруты остаются City-owned.
 Динамические сущности, house/tree/office volumes, shelters и фонари проходят через ECS с лимитом 32 views за кадр; roads, props и office windows остаются renderer-owned, остальные shared packages ещё не подключены.
 
+B4: автобусы используют `preparePath`, `followPath` и `advancePath` из опубликованного `@forge-ecs/path-following`. Ограничения на перекрёстках, crosswalk, движение за лидером и автобусный маршрут сохранены; `BusData.edgeProgress` обновляется из общего path distance. Логика dwell на остановках и обработка пассажиров остались без изменений. Scoped typecheck прошёл. Поведенческие тесты после этого шага не запускались.
+
 ## Подключение опубликованного movement
 
 Movement 0.1.0 опубликован в npm и установлен в City через registry. Все импорты Position/PreviousPosition используют общий пакет, локальные определения удалены. Существующий порядок history system сохранён. Registry lockfile не содержит file/link-зависимостей; проверка типов и адресная проверка детерминированности прошли. Spatial 0.2.0 также опубликован, но City пока остаётся на 0.1.0 до отдельного шага интеграции.

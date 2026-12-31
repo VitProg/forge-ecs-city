@@ -1,9 +1,10 @@
-import { all } from '@forge-ecs/core';
 import type { Entity, World } from '@forge-ecs/core';
 import type { CityMap, Point2, VehicleWaitReason } from '../../../shared/contracts';
 import type { SimulationContext } from '../../contracts/context';
 import type { CardinalDirection } from '../../../simulation/traffic-policy';
-import { Position, Rotation } from '@forge-ecs/movement';
+import { Position } from '@forge-ecs/movement';
+import { advancePath, followPath, PathFollowing, preparePath } from '@forge-ecs/path-following';
+import type { PathSection, PreparedPath } from '@forge-ecs/path-following';
 import { BusData } from '../components/bus-data';
 
 const BUS_HALF_LENGTH = 1.1;
@@ -82,13 +83,11 @@ export function moveBuses(
     getRemainingPolylinePoints,
     distanceToCrosswalk,
     constrainMoveForTrafficLeader,
-    pointOnPolyline,
-    directionOnPolyline,
-    rotationYFromPlanarDirection,
   } = policy;
-  const buses = world.query(all(Position, BusData)).iterate();
-
-  for (const entity of buses) {
+  for (const entity of context.busEntities) {
+    if (!entity.isAlive) {
+      continue;
+    }
     const bus = entity.ref(BusData);
 
     if (bus.atStop) {
@@ -112,7 +111,26 @@ export function moveBuses(
 
     const points = getCachedBusRoutePoints(context, map, bus.routeIndex);
     const length = getPolylineLength(points);
-    const routeDistance = length * bus.edgeProgress;
+    let following = entity.has(PathFollowing) ? entity.ref(PathFollowing) : undefined;
+    if (!following?.path || following.arrived) {
+      const startDistance = length * bus.edgeProgress;
+      const remainingPoints = getRemainingPolylinePoints(
+        points,
+        startDistance,
+        entity.read(Position),
+      );
+      const path = prepareBusPath(remainingPoints);
+      followPath(entity, path, { speed: context.runtime.busSpeed });
+      following = entity.ref(PathFollowing);
+    }
+    if (!following) {
+      continue;
+    }
+    const activePath = following.path;
+    if (!activePath) {
+      continue;
+    }
+    const routeDistance = Math.min(length, length - activePath.length + following.distance);
     const approach = findBusJunctionApproach(context, map, bus, 3.5);
     let moveDistance = context.runtime.busSpeed * dt;
     let yielding = false;
@@ -237,20 +255,26 @@ export function moveBuses(
       bus.reservationDistance = approach.routeDistance;
     }
 
-    bus.edgeProgress = nextRouteDistance / length;
-    const routePosition = pointOnPolyline(points, nextRouteDistance);
-    if (moveDistance > 0) {
-      const direction = directionOnPolyline(points, nextRouteDistance);
-      entity.ref(Rotation).angle = -rotationYFromPlanarDirection(direction);
-    }
-    const position = entity.ref(Position);
-    position.x = routePosition.x;
-    position.y = routePosition.y;
+    advancePath(world, entity, dt, moveDistance);
+    bus.edgeProgress = Math.min(length, length - activePath.length + following.distance) / length;
 
-    if (bus.edgeProgress >= 1) {
+    if (following.arrived) {
       bus.routeIndex = bus.nextRouteIndex;
       bus.atStop = true;
       bus.dwellRemaining = context.runtime.stopDwellSeconds;
     }
   }
+}
+
+/** Подготавливает автобусный путь для общего исполнителя движения. */
+function prepareBusPath(points: readonly Point2[]): PreparedPath {
+  const sections: PathSection[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    if (start && end) {
+      sections.push({ kind: 'line', start, end });
+    }
+  }
+  return preparePath(sections);
 }
