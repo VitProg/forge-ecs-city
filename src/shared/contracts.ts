@@ -1,4 +1,4 @@
-import type { FeatureDef } from '@forge-ecs/core';
+import type { FeatureDef, World } from '@forge-ecs/core';
 
 /** Immutable coordinate in the simulation's planar world. */
 export interface Point2 {
@@ -225,6 +225,7 @@ export interface CityRenderFrame {
 /** Public headless simulation API. */
 export interface CitySimulation {
   readonly map: CityMap;
+  onEcsWorldChanged(listener: (world: World | undefined) => void): () => void;
   advance(realDeltaSeconds: number, timeScale?: number): number;
   step(): void;
   reset(partialConfig?: Partial<CitySimulationConfig>, mapOverride?: CityMap): void;

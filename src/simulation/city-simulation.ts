@@ -156,11 +156,17 @@ export function* createCitySimulationGenerator(
   let map = resolveSimulationMap(runtime, mapOverride);
   let disposed = false;
   let accumulator = 0;
-  let world: SimulationWorld;
-  let context: SimulationContext;
+  let world!: SimulationWorld;
+  let context!: SimulationContext;
   let cachedFrame: CityRenderFrame | undefined;
   let cachedSelection = '';
   const generationProgress = createBuildProgressState();
+  const ecsWorldListeners = new Set<(activeWorld: World | undefined) => void>();
+  const notifyEcsWorldChanged = (activeWorld: World | undefined): void => {
+    for (const listener of [...ecsWorldListeners]) {
+      listener(activeWorld);
+    }
+  };
 
   const createRuntime = function* (
     settings: RuntimeConfig,
@@ -816,16 +822,21 @@ export function* createCitySimulationGenerator(
       createRuntime(settings, nextMap, createBuildProgressState()),
     );
 
-    if (world) {
-      context.travelAI.dispose();
-      context.spatial.dispose();
-      world.dispose();
-    }
+    const previousWorld = world;
+    const previousContext = context;
     runtime = settings;
     map = nextMap;
     accumulator = 0;
     world = created.world;
     context = created.context;
+
+    try {
+      notifyEcsWorldChanged(world);
+    } finally {
+      previousContext.travelAI.dispose();
+      previousContext.spatial.dispose();
+      previousWorld.dispose();
+    }
   };
 
   const initial = yield* createRuntime(runtime, map, generationProgress);
@@ -835,6 +846,17 @@ export function* createCitySimulationGenerator(
   const api: CitySimulation = {
     get map() {
       return map;
+    },
+    onEcsWorldChanged(listener) {
+      ensureActive();
+      ecsWorldListeners.add(listener);
+      try {
+        listener(world);
+      } catch (error) {
+        ecsWorldListeners.delete(listener);
+        throw error;
+      }
+      return () => ecsWorldListeners.delete(listener);
     },
     advance(realDeltaSeconds, timeScale = 1) {
       ensureActive();
@@ -909,10 +931,15 @@ export function* createCitySimulationGenerator(
     },
     dispose() {
       if (!disposed) {
-        context.travelAI.dispose();
-        context.spatial.dispose();
-        world.dispose();
         disposed = true;
+        try {
+          notifyEcsWorldChanged(undefined);
+        } finally {
+          ecsWorldListeners.clear();
+          context.travelAI.dispose();
+          context.spatial.dispose();
+          world.dispose();
+        }
       }
     },
   };

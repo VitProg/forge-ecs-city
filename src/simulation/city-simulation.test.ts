@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { World } from '@forge-ecs/core';
 import { createCitySimulation, createCitySimulationGenerator } from './city-simulation';
 import { vehicleOverlapsCrosswalk } from './crosswalk-geometry';
 import { junctionPathsConflict, type JunctionIntent } from './traffic-policy';
@@ -55,6 +56,37 @@ describe('city simulation', () => {
     simulation.dispose();
   });
 
+  it('notifies ECS world observers only after complete runtime replacement and on dispose', () => {
+    const simulation = createCitySimulation({
+      seed: 11,
+      citySize: 4,
+      stopCount: 4,
+      residentCount: 1,
+      busCount: 0,
+      carCount: 0,
+    });
+    const observedWorlds: Array<World | undefined> = [];
+    const unsubscribe = simulation.onEcsWorldChanged((world) => observedWorlds.push(world));
+    const initialWorld = observedWorlds[0];
+    const replacementMap = createFixedCityMap(6, 6, 22);
+
+    simulation.reset({ seed: 22, citySize: 6, stopCount: 6 }, replacementMap);
+
+    const replacementWorld = observedWorlds[1];
+    expect(initialWorld).toBeDefined();
+    expect(replacementWorld).toBeDefined();
+    expect(replacementWorld).not.toBe(initialWorld);
+    expect(observedWorlds).toHaveLength(2);
+    expect(() =>
+      simulation.reset({ seed: 22, citySize: 6, stopCount: 6 }, createFixedCityMap(4, 4, 11)),
+    ).toThrow(/map size/i);
+    expect(observedWorlds).toHaveLength(2);
+
+    simulation.dispose();
+
+    expect(observedWorlds).toEqual([initialWorld, replacementWorld, undefined]);
+    unsubscribe();
+  });
   it('uses the ECS as the authoritative source and stays deterministic for a seed', () => {
     const left = createCitySimulation({ seed: 423, residentCount: 16, busCapacity: 5 });
     const right = createCitySimulation({ seed: 423, residentCount: 16, busCapacity: 5 });

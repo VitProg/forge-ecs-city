@@ -6,6 +6,7 @@ import { uniqueRoadSegments } from './render/road-layout';
 import { createCitySimulationGenerator } from './simulation/city-simulation';
 import { createGenerationTaskController } from './features/generation/generation-task-controller';
 import { createCityMapGenerationContext } from './features/generation/city-map-generation-feature';
+import { createCityDevtoolsHost } from './features/devtools/city-devtools';
 import type {
   CityRenderFrame,
   CitySimulation,
@@ -18,6 +19,9 @@ const root = document.querySelector<HTMLElement>('#app');
 if (!root) {
   throw new Error('The app root element is missing.');
 }
+const cityDevtools = createCityDevtoolsHost();
+let detachSimulationWorldListener: (() => void) | undefined;
+let appDisposed = false;
 
 const embedded = new URLSearchParams(window.location.search).get('embed') === '1';
 const shell = createAppShell(root, { embedded });
@@ -333,7 +337,12 @@ const publishGeneratedCity = (
   }
 
   const previousSimulation = simulation;
+  const previousWorldListener = detachSimulationWorldListener;
+  detachSimulationWorldListener = nextSimulation.onEcsWorldChanged((world) => {
+    cityDevtools.replaceWorld(world);
+  });
   simulation = nextSimulation;
+  previousWorldListener?.();
   previousSimulation?.dispose();
   currentConfig = config;
   currentPreset = preset;
@@ -491,17 +500,23 @@ shell.applyConfigButton.addEventListener('click', () => {
 shell.speedSelect.addEventListener('change', () => {
   speed = Number(shell.speedSelect.value);
 });
-window.addEventListener(
-  'pagehide',
-  () => {
-    cancelAnimationFrame(animationFrame);
-    mapGeneration.cancel();
-    simulationGeneration.cancel();
-    simulation?.dispose();
-    renderer?.destroy();
-  },
-  { once: true },
-);
+const disposeApp = (): void => {
+  if (appDisposed) {
+    return;
+  }
+  appDisposed = true;
+  cancelAnimationFrame(animationFrame);
+  mapGeneration.cancel();
+  simulationGeneration.cancel();
+  detachSimulationWorldListener?.();
+  detachSimulationWorldListener = undefined;
+  simulation?.dispose();
+  cityDevtools.dispose();
+  renderer?.destroy();
+};
+
+window.addEventListener('pagehide', disposeApp, { once: true });
+import.meta.hot?.dispose(disposeApp);
 
 /** Resets the simulation to one of the showcased city sizes. */
 function applyPreset(preset: 'trip' | 'city'): void {
