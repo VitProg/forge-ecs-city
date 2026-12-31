@@ -6,7 +6,8 @@ import {
   type EventReceiver,
   type FeatureDef,
 } from '@forge-ecs/core';
-import type { Container3D, Material3D } from '@pixi/3d';
+import type { Container3D, Material3D, View3D } from '@pixi/3d';
+import type { Renderer } from 'pixi.js';
 import {
   createPixi3DFeature,
   mapLogicalXYToWorldXZ,
@@ -91,6 +92,8 @@ export interface CityPresentationFeatureOptions {
   readonly generationId: number;
   readonly map: CityMap;
   readonly parent: Container3D;
+  readonly renderer?: Renderer;
+  readonly view?: View3D;
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
@@ -145,6 +148,8 @@ export function createCityPresentationFeature(
 
   const pixiFeature = createPixi3DFeature({
     parent: options.parent,
+    ...(options.renderer ? { renderer: options.renderer } : {}),
+    ...(options.view ? { view: options.view } : {}),
     picking: true,
     selection: {
       gesture: { mode: 'tap', movementThresholdPx: 5 },

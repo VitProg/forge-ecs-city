@@ -433,6 +433,8 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         generationId,
         map,
         parent: root,
+        renderer: app.renderer,
+        view,
         resources: presentationResources,
         consumeSelectionGesturePermission() {
           return selectionPermissionQueues.get(generationId)?.shift() ?? true;
