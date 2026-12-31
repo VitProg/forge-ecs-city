@@ -22,12 +22,7 @@ import {
   ROAD_MARKING_LAYOUT,
 } from './road-markings';
 import { STOP_SHELTER_LAYOUT } from './stop-layout';
-import {
-  outerSidewalkCornerSegments,
-  roadJunctions,
-  sidewalkEndpointTrims,
-  uniqueRoadSegments,
-} from './road-layout';
+import { outerSidewalkCornerSegments, roadJunctions, uniqueRoadSegments } from './road-layout';
 import { createParkLayout } from './park-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
@@ -445,67 +440,12 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const midX = segment.centerX;
       const midZ = segment.centerZ;
       const angle = segment.rotationY;
-      const normalX = (end.position.y - start.position.y) / segment.length;
-      const normalZ = -(end.position.x - start.position.x) / segment.length;
-      const roadWidth = 2.6;
-      const sidewalkOffset = 1.6;
-      const sidewalkWidth = 0.5;
-      const directionX = (end.position.x - start.position.x) / segment.length;
-      const directionZ = (end.position.y - start.position.y) / segment.length;
-      const leftTrims = sidewalkEndpointTrims(map, edge, sidewalkOffset, 1);
-      const rightTrims = sidewalkEndpointTrims(map, edge, sidewalkOffset, -1);
-      const sidewalkGeometry = (trims: { readonly from: number; readonly to: number }) => {
-        const startX = start.position.x + directionX * trims.from;
-        const startZ = start.position.y + directionZ * trims.from;
-        const endX = end.position.x - directionX * trims.to;
-        const endZ = end.position.y - directionZ * trims.to;
-        return {
-          x: (startX + endX) / 2,
-          z: (startZ + endZ) / 2,
-          length: Math.max(0.5, segment.length - trims.from - trims.to),
-        };
-      };
-      const leftWalkway = sidewalkGeometry(leftTrims);
-      const rightWalkway = sidewalkGeometry(rightTrims);
-
-      addBox(
-        `road-${edge.id}`,
-        PALETTE.asphalt,
-        { x: midX, y: -0.06, z: midZ },
-        { x: segment.length, y: 0.12, z: roadWidth },
-        angle,
-        true,
-      );
       addBox(
         `centerline-${edge.id}`,
         PALETTE.yellow,
         { x: midX, y: 0.025, z: midZ },
         { x: laneMarkLength(segment.length), y: 0.025, z: 0.08 },
         angle,
-      );
-      addBox(
-        `walkway-left-${edge.id}`,
-        PALETTE.sidewalk,
-        {
-          x: leftWalkway.x + normalX * sidewalkOffset,
-          y: 0.02,
-          z: leftWalkway.z + normalZ * sidewalkOffset,
-        },
-        { x: leftWalkway.length, y: 0.12, z: sidewalkWidth },
-        angle,
-        true,
-      );
-      addBox(
-        `walkway-right-${edge.id}`,
-        PALETTE.sidewalk,
-        {
-          x: rightWalkway.x - normalX * sidewalkOffset,
-          y: 0.02,
-          z: rightWalkway.z - normalZ * sidewalkOffset,
-        },
-        { x: rightWalkway.length, y: 0.12, z: sidewalkWidth },
-        angle,
-        true,
       );
     }
 

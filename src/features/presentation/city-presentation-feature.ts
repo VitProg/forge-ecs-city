@@ -12,11 +12,14 @@ import { CityPresentationView } from './components/city-presentation-view';
 import { CityStaticVisual } from '../city-map/components/static-visual-data';
 import { CityStopVisual } from '../city-map/components/city-stop-visual';
 import type { CityStopVisualData } from '../city-map/components/city-stop-visual';
+import { CityRoadSurfaceVisual } from '../city-map/components/road-surface-visual';
+import type { CityRoadSurfaceVisualData } from '../city-map/components/road-surface-visual';
 import {
   createBusPrefab,
   createCarPrefab,
   createHousePrefab,
   createOfficePrefab,
+  createRoadSurfacePrefab,
   createResidentPrefab,
   createShelterPrefab,
   createStreetlightPrefab,
@@ -73,6 +76,15 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
           syncEntity(entity, 'bus', alpha, options);
         });
 
+        ecs
+          .query(all(Position, CityRoadSurfaceVisual), none(CityPresentationView))
+          .forEach((entity) => {
+            syncRoadSurfaceEntity(entity, entity.read(CityRoadSurfaceVisual), options);
+          });
+        ecs.query(all(Position, CityRoadSurfaceVisual, CityPresentationView)).forEach((entity) => {
+          syncRoadSurfacePose(entity);
+        });
+
         let remainingCreations = staticCreationBudget;
         ecs.query(all(Position, CityStaticVisual), none(CityPresentationView)).forEach((entity) => {
           if (remainingCreations <= 0) {
@@ -99,6 +111,56 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
       }, 1000);
     },
   });
+}
+
+function syncRoadSurfaceEntity(
+  entity: Entity,
+  visual: CityRoadSurfaceVisualData,
+  options: CityPresentationFeatureOptions,
+): void {
+  let view = entity.tryGet(CityPresentationView);
+
+  if (view?.model && view.model.kind !== 'road-surface') {
+    entity.delete(CityPresentationView);
+    view = undefined;
+  }
+
+  if (!view) {
+    entity.set(CityPresentationView, { model: undefined, appliedBodyColor: undefined });
+    view = entity.ref(CityPresentationView);
+  }
+
+  if (!view.model) {
+    const model = {
+      kind: 'road-surface' as const,
+      prefab: createRoadSurfacePrefab(options.resources, visual),
+    };
+
+    try {
+      view.model = model;
+      model.prefab.root.eventMode = 'passive';
+      options.parent.addChild(model.prefab.root);
+    } catch (error) {
+      view.model = undefined;
+      model.prefab.dispose();
+      throw error;
+    }
+  }
+
+  syncRoadSurfacePose(entity, visual);
+}
+
+function syncRoadSurfacePose(entity: Entity, visual = entity.read(CityRoadSurfaceVisual)): void {
+  const model = entity.tryGet(CityPresentationView)?.model;
+
+  if (!model || model.kind !== 'road-surface') {
+    return;
+  }
+
+  const position = entity.read(Position);
+  model.prefab.root.position.set(position.x, 0, position.y);
+  model.prefab.root.rotation.y = visual.rotationY;
+  model.prefab.root.visible = true;
 }
 
 function syncEntity(

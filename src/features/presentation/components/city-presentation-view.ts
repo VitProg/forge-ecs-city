@@ -4,6 +4,7 @@ import type {
   HousePrefabParts,
   OfficePrefabParts,
   ResidentPrefabParts,
+  RoadSurfacePrefab,
   ShelterPrefabParts,
   StreetlightPrefabParts,
   TreePrefabParts,
@@ -23,7 +24,8 @@ export type CityPresentationModel =
   | { readonly kind: 'office'; readonly prefab: CityPrefab<OfficePrefabParts> }
   | { readonly kind: 'tree'; readonly prefab: CityPrefab<TreePrefabParts> }
   | { readonly kind: 'stop'; readonly prefab: CityPrefab<ShelterPrefabParts> }
-  | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> };
+  | { readonly kind: 'streetlight'; readonly prefab: CityPrefab<StreetlightPrefabParts> }
+  | { readonly kind: 'road-surface'; readonly prefab: RoadSurfacePrefab };
 
 /** Runtime reference to an actor's model; never shallow-copied with an entity. */
 export interface CityPresentationViewData {
