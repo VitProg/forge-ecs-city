@@ -49,17 +49,17 @@ For the self-hosted static Nginx image and existing `web` Docker network, see [d
 
 CPU profiling and optimization results are documented in [Performance measurements (Russian)](docs/PERFORMANCE.ru.md).
 
-## Technology
+## Technology and ECS architecture
 
-- [ForgeECS Core](https://www.npmjs.com/package/@forge-ecs/core) for the ECS simulation.
-- [ForgeECS Movement](https://www.npmjs.com/package/@forge-ecs/movement) and [Path Following](https://www.npmjs.com/package/@forge-ecs/path-following) for shared movement data and path advancement. Cars and buses use the shared path executor while City retains junction permissions, crosswalk rules, and transit behavior.
-- [ForgeECS Spatial](https://www.npmjs.com/package/@forge-ecs/spatial) and [Crowd](https://www.npmjs.com/package/@forge-ecs/crowd) for pedestrian neighborhood queries and local separation. City still owns sidewalk corridors, queue policy, and its stuck-progress response.
-- [ForgeECS Utility AI](https://www.npmjs.com/package/@forge-ecs/utility-ai) for resident intent and travel-mode choices.
-- [PixiJS](https://pixijs.com/) and [PixiJS 3D](https://pixijs.com/3d) for the interactive scene. City still uses its own ECS-to-3D presentation integration. The published [`@forge-ecs/pixi-3d`](https://www.npmjs.com/package/@forge-ecs/pixi-3d) bridge has not been adopted yet.
-- [ForgeECS DevTools](https://www.npmjs.com/package/@forge-ecs/devtools) is attached to City's live ECS world, including in the embedded demo. For an iframe, add its supported direct URL in the extension Settings. Event history, state history, and system profiling remain opt-in.
+- [ForgeECS Core](https://www.npmjs.com/package/@forge-ecs/core) provides the ECS world and feature lifecycle.
+- [Movement](https://www.npmjs.com/package/@forge-ecs/movement) and [Path Following](https://www.npmjs.com/package/@forge-ecs/path-following) provide shared movement components and path advancement. City retains its route, junction, crossing, and transit policies.
+- [Spatial](https://www.npmjs.com/package/@forge-ecs/spatial), [Crowd](https://www.npmjs.com/package/@forge-ecs/crowd), and [Utility AI](https://www.npmjs.com/package/@forge-ecs/utility-ai) support resident neighborhood queries, local separation, and travel choices.
+- [PixiJS](https://pixijs.com/) and the published [`@forge-ecs/pixi-3d`](https://www.npmjs.com/package/@forge-ecs/pixi-3d) bridge render City ECS entities. City keeps its own models and city-specific presentation behavior.
+- [`@forge-ecs/devtools`](https://www.npmjs.com/package/@forge-ecs/devtools) and [`@forge-ecs/devtools-pixi`](https://www.npmjs.com/package/@forge-ecs/devtools-pixi) attach to the actual live City world, including the public embedded demo. Event history, state history, and system profiling are opt-in.
 
-Cars, buses, and pedestrians use the published shared movement packages, while City-specific traffic, transit, and sidewalk policies remain in the application. This migration is still in progress; the Pixi 3D bridge and the remaining planned ECS extraction are not complete.
+The source is organized by feature under `src/features/`. Map, generation, movement, pedestrians, traffic, transit, presentation, and DevTools each have their own domain boundary. `src/simulation/city-simulation.ts` is a small facade, `src/simulation/runtime/create-city-runtime.ts` assembles the actual world, and `src/simulation/projections/city-render-projections.ts` owns render and picking reads. See the [City architecture overview](docs/CITY_ARCHITECTURE.md) for the module map and frame-read contract.
 
+The browser requests a sparse frame without per-entity render records. The no-argument `readFrame()` API keeps those records for headless consumers. The fixed-map generator remains a large file under the City Map feature, and the presentation feature remains large as well. This describes the current source boundaries and does not claim that every file is small or that the whole worktree is clean.
 ## License
 
 MIT. Author: VitProg. See [LICENSE](LICENSE).
