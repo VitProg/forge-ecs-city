@@ -12,6 +12,8 @@ export { createShelterPrefab } from './shelter';
 export type { ShelterPrefabParts } from './shelter';
 export { createStreetlightPrefab } from './streetlight';
 export type { StreetlightPrefabParts } from './streetlight';
+export { createRoadSurfacePrefab } from './road-surfaces';
+export type { RoadSurfacePrefab, RoadSurfacePrefabParts } from './road-surfaces';
 export type {
   CityPrefab,
   ResidentPrefabOptions,
