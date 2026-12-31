@@ -47,6 +47,7 @@ let lastTimestamp = performance.now();
 let uiElapsed = 0;
 let animationFrame = 0;
 let selectedEntity: SceneSelection | undefined;
+let inspectorSelectionDirty = false;
 let activePresentationStage: CityPresentationStage | undefined;
 let nextPresentationGenerationId = 0;
 let latestPresentationGenerationId = 0;
@@ -410,12 +411,7 @@ void createCityRenderer(shell.viewport)
           ? selectedEntity.id
           : undefined,
       );
-      if (!simulation) {
-        return;
-      }
-      const currentFrame = simulation.readFrame({ includeEntityRecords: false });
-      renderer?.render(currentFrame, selectedEntity);
-      renderInspector(currentFrame);
+      inspectorSelectionDirty = true;
     });
     const pending = pendingGeneratedCity;
 
@@ -437,6 +433,10 @@ void createCityRenderer(shell.viewport)
       const currentFrame = simulation?.readFrame({ includeEntityRecords: false });
       if (currentFrame) {
         renderer?.render(currentFrame, selectedEntity);
+        if (inspectorSelectionDirty) {
+          inspectorSelectionDirty = false;
+          renderInspector(currentFrame);
+        }
       }
       uiElapsed += elapsed;
       if (currentFrame && uiElapsed >= UI_INTERVAL_SECONDS) {

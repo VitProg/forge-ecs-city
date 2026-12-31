@@ -1,7 +1,10 @@
 import { Container3D } from '@pixi/3d';
+import { all, type Entity, type World } from '@forge-ecs/core';
+import { Pixi3DSelectionRequest } from '@forge-ecs/pixi-3d';
 import { describe, expect, it } from 'vitest';
 
 import { createCityPresentationFeature } from './city-presentation-feature';
+import { CityPresentationView } from './components/city-presentation-view';
 import { createCityModelResources } from '../../render/prefabs';
 import { createFixedCityMap } from '../../simulation/city-map';
 import {
@@ -10,6 +13,54 @@ import {
 } from '../../simulation/city-simulation';
 
 describe('City presentation readiness', () => {
+  it('applies a direct ECS selection during one frame read without re-entering render', () => {
+    const map = createFixedCityMap(4, 4, 19);
+    const resources = createCityModelResources();
+    const root = new Container3D();
+    let simulation: ReturnType<typeof createCitySimulation> | undefined;
+    let world: World | undefined;
+    const presentation = createCityPresentationFeature({
+      generationId: 19,
+      map,
+      parent: root,
+      resources,
+      getSeed: () => 19,
+      getSelection: () => undefined,
+      onSelection: (selection) => {
+        if (selection?.kind === 'resident') {
+          simulation?.selectEntity(selection.kind, selection.id);
+        }
+      },
+      consumeSelectionGesturePermission: () => true,
+    });
+    simulation = createCitySimulation(
+      { seed: 19, citySize: 4, stopCount: 4, residentCount: 1, busCount: 0, carCount: 0 },
+      map,
+      presentation.feature,
+    );
+    simulation.onEcsWorldChanged((activeWorld) => {
+      world = activeWorld;
+    });
+    simulation.readFrame();
+
+    let target: Entity | undefined;
+    world?.query(all(CityPresentationView)).forEachEntityComponents((entity, view) => {
+      if (view.model?.kind === 'resident') {
+        target ??= entity;
+      }
+    });
+    expect(target).toBeDefined();
+    world?.sendEvent(Pixi3DSelectionRequest, { target: target!.gid });
+
+    const frame = simulation.readFrame();
+    expect(frame.selectedDebug).toMatchObject({ kind: 'resident', id: target!.id });
+
+    simulation.dispose();
+    presentation.dispose();
+    resources.dispose();
+    root.destroy({ children: true });
+  });
+
   it('counts budgeted roots per pass, resets for a new world, and disposes with a cancelled stage', () => {
     const initialMap = createFixedCityMap(4, 4, 11);
     const resources = createCityModelResources();
