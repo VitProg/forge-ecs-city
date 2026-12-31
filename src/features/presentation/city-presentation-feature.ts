@@ -1,4 +1,11 @@
-import { all, createFeature, none, type Entity, type FeatureDef } from '@forge-ecs/core';
+import {
+  all,
+  createFeature,
+  none,
+  type Entity,
+  type EventReceiver,
+  type FeatureDef,
+} from '@forge-ecs/core';
 import type { Container3D, Material3D } from '@pixi/3d';
 import {
   createPixi3DFeature,
@@ -7,10 +14,16 @@ import {
   Pixi3DView,
   Pixi3DVisible,
   Pixi3DVisual,
+  Pixi3DSelectionClearRequest,
+  Pixi3DSelectionRequest,
   setPixi3DVisible,
   setPixi3DVisual,
 } from '@forge-ecs/pixi-3d';
-import type { Pixi3DPose } from '@forge-ecs/pixi-3d';
+import type {
+  Pixi3DPose,
+  Pixi3DSelectionClearRequestData,
+  Pixi3DSelectionRequestData,
+} from '@forge-ecs/pixi-3d';
 import { BusData } from '../transit/components/bus-data';
 import { ResidentData } from '../pedestrians/components/resident-data';
 import { ResidentTag } from '../pedestrians/tags/resident-tag';
@@ -20,6 +33,7 @@ import { pedestrianBodyScale, pedestrianClothingColor } from '../../render/pedes
 import { carPaintColor } from '../../render/vehicle-layout';
 import { pedestrianRadius } from '../../simulation/pedestrian-crowd';
 import { CityPresentationView } from './components/city-presentation-view';
+import { createCityGroundVisualLayout } from '../city-map/ground-visual-layout';
 import { CityStaticVisual } from '../city-map/components/static-visual-data';
 import { CityStopVisual } from '../city-map/components/city-stop-visual';
 import type { CityStopVisualData } from '../city-map/components/city-stop-visual';
@@ -59,6 +73,7 @@ import type {
 } from './components/city-presentation-view';
 import type { CityStaticVisualData } from '../city-map/components/static-visual-data';
 import type { CityModelResources } from '../../render/prefabs';
+import type { CityMap } from '../../shared/contracts';
 
 const SELECTION_COLOR = 0x7bc7ad;
 const BUS_COLOR = 0xe6b95e;
@@ -67,15 +82,19 @@ const BUS_COLOR = 0xe6b95e;
 export interface CityPresentationSelection {
   readonly kind: CityPresentationKind;
   readonly id: number;
+  readonly components?: readonly string[];
 }
 
 /** Per-renderer context used by the same-World actor presentation feature. */
 export interface CityPresentationFeatureOptions {
   readonly generationId: number;
+  readonly map: CityMap;
   readonly parent: Container3D;
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
+  readonly onSelection: (selection: CityPresentationSelection | undefined) => void;
+  readonly consumeSelectionGesturePermission: () => boolean;
   /** Maximum number of missing static, ground, corner, entrance, park, crosswalk, and stop roots per pass. */
   readonly staticCreationBudget?: number;
 }
@@ -101,6 +120,9 @@ export function createCityPresentationFeature(
   options: CityPresentationFeatureOptions,
 ): CityPresentationFeatureHandle {
   const staticCreationBudget = options.staticCreationBudget ?? 32;
+  if (!Number.isSafeInteger(staticCreationBudget) || staticCreationBudget < 1) {
+    throw new RangeError('City static creation budget must be a positive safe integer.');
+  }
   let bridgeAlpha = 1;
   let staticReadiness: CityStaticPresentationReadiness = {
     generationId: options.generationId,
@@ -113,14 +135,20 @@ export function createCityPresentationFeature(
   let staticRootsReady = 0;
   let staticRootCountInitialized = false;
   let featureDisposed = false;
-
-  if (!Number.isSafeInteger(staticCreationBudget) || staticCreationBudget < 1) {
-    throw new RangeError('City static creation budget must be a positive safe integer.');
-  }
+  const groundLayout = createCityGroundVisualLayout(options.map);
+  const stagedGroundModel: CityPresentationModel = {
+    kind: 'ground',
+    prefab: createGroundPrefab(options.resources, groundLayout.visual),
+  };
+  let pendingGroundModel: CityPresentationModel | undefined = stagedGroundModel;
 
   const pixiFeature = createPixi3DFeature({
     parent: options.parent,
-    picking: false,
+    picking: true,
+    selection: {
+      gesture: { mode: 'tap', movementThresholdPx: 5 },
+      backgroundTarget: stagedGroundModel.prefab.root,
+    },
     phase: 'render',
     order: 1001,
     readPose(entity) {
@@ -152,6 +180,52 @@ export function createCityPresentationFeature(
       staticRootsReady = 0;
       staticRootCountInitialized = false;
       pixiFeature.registerSystems?.(world);
+      let selectionReceiver: EventReceiver<Pixi3DSelectionRequestData> | undefined;
+      let clearReceiver: EventReceiver<Pixi3DSelectionClearRequestData> | undefined;
+      world.systems.addCallOnce({
+        init(ecs) {
+          selectionReceiver = ecs.registerEventReceiver(Pixi3DSelectionRequest);
+          clearReceiver = ecs.registerEventReceiver(Pixi3DSelectionClearRequest);
+        },
+        destroy(ecs) {
+          if (selectionReceiver) {
+            ecs.deleteEventReceiver(selectionReceiver);
+            selectionReceiver = undefined;
+          }
+          if (clearReceiver) {
+            ecs.deleteEventReceiver(clearReceiver);
+            clearReceiver = undefined;
+          }
+        },
+      });
+      world.systems.addRender((_alpha, ecs) => {
+        if (featureDisposed) {
+          return;
+        }
+        selectionReceiver?.forEach((event) => {
+          const entity = ecs.resolve(event.value.target);
+          const model = entity?.tryGet(CityPresentationView)?.model;
+          if (model?.kind === 'ground') {
+            return;
+          }
+          if (options.consumeSelectionGesturePermission()) {
+            options.onSelection(
+              entity && model
+                ? {
+                    kind: model.kind,
+                    id: entity.id,
+                    components: readPresentationComponentLabels(entity),
+                  }
+                : undefined,
+            );
+          }
+        });
+        clearReceiver?.forEach(() => {
+          if (options.consumeSelectionGesturePermission()) {
+            options.onSelection(undefined);
+          }
+        });
+      });
       world.systems.addRender((alpha, ecs) => {
         if (featureDisposed) {
           return;
@@ -173,7 +247,9 @@ export function createCityPresentationFeature(
           }): void => {
             query.forEach((entity) => {
               staticRootTotal += 1;
-              if (entity.has(CityPresentationView)) {
+              const view = entity.tryGet(CityPresentationView);
+              if (view && entity.tryGet(Pixi3DView)?.root) {
+                view.bridgeReady = true;
                 staticRootsReady += 1;
               }
             });
@@ -199,10 +275,10 @@ export function createCityPresentationFeature(
 
             syncRoadSurfaceEntity(entity, entity.read(CityRoadSurfaceVisual), options);
             remainingCreations -= 1;
-            staticRootsReady += 1;
           });
         ecs.query(all(Position, CityRoadSurfaceVisual, CityPresentationView)).forEach((entity) => {
           syncRoadSurfacePose(entity);
+          markStaticRootReady(entity);
         });
 
         ecs.query(all(Position, CityGroundVisual), none(CityPresentationView)).forEach((entity) => {
@@ -210,12 +286,13 @@ export function createCityPresentationFeature(
             return;
           }
 
-          syncGroundEntity(entity, entity.read(CityGroundVisual), options);
+          syncGroundEntity(entity, entity.read(CityGroundVisual), options, pendingGroundModel);
+          pendingGroundModel = undefined;
           remainingCreations -= 1;
-          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityGroundVisual, CityPresentationView)).forEach((entity) => {
           syncGroundPose(entity);
+          markStaticRootReady(entity);
         });
         ecs
           .query(all(Position, NodeData, CityEntranceVisual), none(CityPresentationView))
@@ -226,12 +303,12 @@ export function createCityPresentationFeature(
 
             syncEntranceEntity(entity, entity.read(CityEntranceVisual), options);
             remainingCreations -= 1;
-            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, NodeData, CityEntranceVisual, CityPresentationView))
           .forEach((entity) => {
             syncEntrancePose(entity);
+            markStaticRootReady(entity);
           });
         ecs
           .query(all(Position, NodeData, CityRoadJunctionVisual), none(CityPresentationView))
@@ -242,12 +319,12 @@ export function createCityPresentationFeature(
 
             syncRoadJunctionEntity(entity, entity.read(CityRoadJunctionVisual), options);
             remainingCreations -= 1;
-            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, NodeData, CityRoadJunctionVisual, CityPresentationView))
           .forEach((entity) => {
             syncRoadJunctionPose(entity);
+            markStaticRootReady(entity);
           });
         ecs
           .query(all(Position, CityCrosswalkVisual), none(CityPresentationView))
@@ -258,10 +335,10 @@ export function createCityPresentationFeature(
 
             syncCrosswalkEntity(entity, entity.read(CityCrosswalkVisual), options);
             remainingCreations -= 1;
-            staticRootsReady += 1;
           });
         ecs.query(all(Position, CityCrosswalkVisual, CityPresentationView)).forEach((entity) => {
           syncCrosswalkPose(entity);
+          markStaticRootReady(entity);
         });
         ecs
           .query(all(Position, Rotation, CityParkVisual), none(CityPresentationView))
@@ -272,12 +349,12 @@ export function createCityPresentationFeature(
 
             syncParkEntity(entity, entity.read(CityParkVisual), options);
             remainingCreations -= 1;
-            staticRootsReady += 1;
           });
         ecs
           .query(all(Position, Rotation, CityParkVisual, CityPresentationView))
           .forEach((entity) => {
             syncParkPose(entity);
+            markStaticRootReady(entity);
           });
         ecs.query(all(Position, CityStaticVisual), none(CityPresentationView)).forEach((entity) => {
           if (remainingCreations <= 0) {
@@ -286,10 +363,10 @@ export function createCityPresentationFeature(
 
           syncStaticEntity(entity, entity.read(CityStaticVisual), options);
           remainingCreations -= 1;
-          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityStaticVisual, CityPresentationView)).forEach((entity) => {
           syncStaticPose(entity);
+          markStaticRootReady(entity);
         });
         ecs.query(all(Position, CityStopVisual), none(CityPresentationView)).forEach((entity) => {
           if (remainingCreations <= 0) {
@@ -298,10 +375,10 @@ export function createCityPresentationFeature(
 
           syncStopEntity(entity, entity.read(CityStopVisual), options);
           remainingCreations -= 1;
-          staticRootsReady += 1;
         });
         ecs.query(all(Position, CityStopVisual, CityPresentationView)).forEach((entity) => {
           syncStopPose(entity, options);
+          markStaticRootReady(entity);
         });
 
         const pendingRoots = Math.max(0, staticRootTotal - staticRootsReady);
@@ -313,6 +390,14 @@ export function createCityPresentationFeature(
           pendingRoots,
         };
       }, 1000);
+
+      const markStaticRootReady = (entity: Entity): void => {
+        const view = entity.tryGet(CityPresentationView);
+        if (view && !view.bridgeReady && entity.tryGet(Pixi3DView)?.root) {
+          view.bridgeReady = true;
+          staticRootsReady += 1;
+        }
+      };
     },
   });
 
@@ -326,6 +411,8 @@ export function createCityPresentationFeature(
         return;
       }
       featureDisposed = true;
+      pendingGroundModel?.prefab.dispose();
+      pendingGroundModel = undefined;
       staticReadiness = {
         generationId: options.generationId,
         status: 'disposed',
@@ -337,6 +424,57 @@ export function createCityPresentationFeature(
   };
 }
 
+/** Lists the concrete ECS data that gives the picked City model its current role. */
+function readPresentationComponentLabels(entity: Entity): readonly string[] {
+  const labels = ['Position', 'CityPresentationView', 'Pixi3DView'];
+  if (entity.has(Rotation)) {
+    labels.push('Rotation');
+  }
+  if (entity.has(PreviousRotation)) {
+    labels.push('PreviousRotation');
+  }
+  if (entity.has(ResidentData)) {
+    labels.push('ResidentData');
+  }
+  if (entity.has(ResidentTag)) {
+    labels.push('ResidentTag');
+  }
+  if (entity.has(CarData)) {
+    labels.push('CarData');
+  }
+  if (entity.has(BusData)) {
+    labels.push('BusData');
+  }
+  if (entity.has(CityStaticVisual)) {
+    labels.push('CityStaticVisual');
+  }
+  if (entity.has(CityStopVisual)) {
+    labels.push('CityStopVisual');
+  }
+  if (entity.has(CityRoadSurfaceVisual)) {
+    labels.push('CityRoadSurfaceVisual');
+  }
+  if (entity.has(CityParkVisual)) {
+    labels.push('CityParkVisual');
+  }
+  if (entity.has(CityCrosswalkVisual)) {
+    labels.push('CityCrosswalkVisual');
+  }
+  if (entity.has(CityRoadJunctionVisual)) {
+    labels.push('CityRoadJunctionVisual');
+  }
+  if (entity.has(CityGroundVisual)) {
+    labels.push('CityGroundVisual');
+  }
+  if (entity.has(CityEntranceVisual)) {
+    labels.push('CityEntranceVisual');
+  }
+  if (entity.has(NodeData)) {
+    labels.push('NodeData');
+  }
+  return labels;
+}
+
 function syncEntranceEntity(
   entity: Entity,
   visual: CityEntranceVisualData,
@@ -345,7 +483,7 @@ function syncEntranceEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'entrance') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -354,6 +492,7 @@ function syncEntranceEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -365,9 +504,7 @@ function syncEntranceEntity(
     };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -395,11 +532,12 @@ function syncGroundEntity(
   entity: Entity,
   visual: CityGroundVisualData,
   options: CityPresentationFeatureOptions,
+  stagedModel: CityPresentationModel | undefined,
 ): void {
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'ground') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -408,20 +546,19 @@ function syncGroundEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
 
   if (!view.model) {
-    const model = {
+    const model = stagedModel ?? {
       kind: 'ground' as const,
       prefab: createGroundPrefab(options.resources, visual),
     };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -453,7 +590,7 @@ function syncRoadJunctionEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'road-junction') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -462,6 +599,7 @@ function syncRoadJunctionEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -473,9 +611,7 @@ function syncRoadJunctionEntity(
     };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -507,7 +643,7 @@ function syncCrosswalkEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'crosswalk') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -516,6 +652,7 @@ function syncCrosswalkEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -527,9 +664,7 @@ function syncCrosswalkEntity(
     };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -561,7 +696,7 @@ function syncParkEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'park') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -570,6 +705,7 @@ function syncParkEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -578,9 +714,7 @@ function syncParkEntity(
     const model = { kind: 'park' as const, prefab: createParkPrefab(options.resources, visual) };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -613,7 +747,7 @@ function syncRoadSurfaceEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'road-surface') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -622,6 +756,7 @@ function syncRoadSurfaceEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -633,9 +768,7 @@ function syncRoadSurfaceEntity(
     };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -677,6 +810,7 @@ function syncEntity(
         model: undefined,
         appliedBodyColor: undefined,
         bridgeOwned: false,
+        bridgeReady: false,
       });
     }
 
@@ -726,6 +860,22 @@ function deletePresentationView(entity: Entity): void {
   entity.delete(CityPresentationView);
 }
 
+/** Registers an existing City prefab as the direct view owned by its ECS entity. */
+function registerStaticModel(entity: Entity, model: CityPresentationModel): void {
+  const view = entity.ref(CityPresentationView);
+  view.model = model;
+  view.bridgeOwned = false;
+  view.bridgeReady = false;
+  setPixi3DVisual(
+    entity,
+    (target) => {
+      target.ref(CityPresentationView).bridgeOwned = true;
+      return model.prefab.root;
+    },
+    () => model.prefab.dispose(),
+  );
+}
+
 function syncStaticEntity(
   entity: Entity,
   visual: CityStaticVisualData,
@@ -734,7 +884,7 @@ function syncStaticEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== visual.kind) {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -743,6 +893,7 @@ function syncStaticEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -751,9 +902,7 @@ function syncStaticEntity(
     const model = createStaticModel(visual, options);
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();
@@ -772,7 +921,7 @@ function syncStopEntity(
   let view = entity.tryGet(CityPresentationView);
 
   if (view?.model && view.model.kind !== 'stop') {
-    entity.delete(CityPresentationView);
+    deletePresentationView(entity);
     view = undefined;
   }
 
@@ -781,6 +930,7 @@ function syncStopEntity(
       model: undefined,
       appliedBodyColor: undefined,
       bridgeOwned: false,
+      bridgeReady: false,
     });
     view = entity.ref(CityPresentationView);
   }
@@ -789,9 +939,7 @@ function syncStopEntity(
     const model = { kind: 'stop' as const, prefab: createShelterPrefab(options.resources) };
 
     try {
-      view.model = model;
-      model.prefab.root.eventMode = 'passive';
-      options.parent.addChild(model.prefab.root);
+      registerStaticModel(entity, model);
     } catch (error) {
       view.model = undefined;
       model.prefab.dispose();

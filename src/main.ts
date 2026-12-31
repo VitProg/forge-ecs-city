@@ -2,7 +2,7 @@ import '@pixi/3d';
 import './styles/app.css';
 
 import { createCityRenderer } from './render/createCityRenderer';
-import type { CityPresentationStage } from './render/createCityRenderer';
+import type { CityPresentationStage, SceneSelection } from './render/createCityRenderer';
 import { uniqueRoadSegments } from './render/road-layout';
 import { createCitySimulationGenerator } from './simulation/city-simulation';
 import { createGenerationTaskController } from './features/generation/generation-task-controller';
@@ -46,7 +46,7 @@ let speed = Number(shell.speedSelect.value);
 let lastTimestamp = performance.now();
 let uiElapsed = 0;
 let animationFrame = 0;
-let selectedEntity: { readonly kind: RenderEntityKind; readonly id: number } | undefined;
+let selectedEntity: SceneSelection | undefined;
 let activePresentationStage: CityPresentationStage | undefined;
 let nextPresentationGenerationId = 0;
 let latestPresentationGenerationId = 0;
@@ -200,6 +200,19 @@ const statusLabel = (status: string): string => {
 };
 
 const renderInspector = (frame: CityRenderFrame): void => {
+  if (selectedEntity && !isSimulationEntityKind(selectedEntity.kind)) {
+    setInspector(
+      `
+      <div class="inspector-name"><b>${selectedEntity.kind}</b><span>map model</span></div>
+      <dl>
+        <div><dt>ECS ID</dt><dd>${selectedEntity.id}</dd></div>
+        <div><dt>Components</dt><dd>${selectedEntity.components?.join(', ') ?? '—'}</dd></div>
+      </dl>
+    `,
+      false,
+    );
+    return;
+  }
   if (selectedEntity?.kind === 'stop') {
     const stop = frame.selectedStop?.id === selectedEntity.id ? frame.selectedStop : undefined;
     if (!stop) {
@@ -269,6 +282,9 @@ const renderInspector = (frame: CityRenderFrame): void => {
     false,
   );
 };
+
+const isSimulationEntityKind = (kind: SceneSelection['kind']): kind is RenderEntityKind =>
+  kind === 'resident' || kind === 'car' || kind === 'bus' || kind === 'stop';
 
 const renderStops = (frame: CityRenderFrame): void => {
   if (!stopList) {
@@ -384,10 +400,16 @@ const publishGeneratedCity = (
 void createCityRenderer(shell.viewport)
   .then((createdRenderer) => {
     renderer = createdRenderer;
-    renderer.setPickableActorsProvider((alpha) => simulation?.readPickableActors(alpha) ?? []);
     renderer.setEntityPickHandler((entity) => {
-      selectedEntity = entity ? { kind: entity.kind, id: entity.id } : undefined;
-      simulation?.selectEntity(selectedEntity?.kind, selectedEntity?.id);
+      selectedEntity = entity ? { ...entity } : undefined;
+      simulation?.selectEntity(
+        selectedEntity && isSimulationEntityKind(selectedEntity.kind)
+          ? selectedEntity.kind
+          : undefined,
+        selectedEntity && isSimulationEntityKind(selectedEntity.kind)
+          ? selectedEntity.id
+          : undefined,
+      );
       if (!simulation) {
         return;
       }

@@ -11,16 +11,19 @@ import {
 
 describe('City presentation readiness', () => {
   it('counts budgeted roots per pass, resets for a new world, and disposes with a cancelled stage', () => {
+    const initialMap = createFixedCityMap(4, 4, 11);
     const resources = createCityModelResources();
     const root = new Container3D();
     const presentation = createCityPresentationFeature({
       generationId: 7,
+      map: initialMap,
       parent: root,
       resources,
       getSeed: () => 11,
       getSelection: () => undefined,
+      onSelection: () => undefined,
+      consumeSelectionGesturePermission: () => true,
     });
-    const initialMap = createFixedCityMap(4, 4, 11);
     const simulation = createCitySimulation(
       { seed: 11, citySize: 4, stopCount: 4, residentCount: 1, busCount: 0, carCount: 0 },
       initialMap,
@@ -34,6 +37,9 @@ describe('City presentation readiness', () => {
     expect(firstPass.totalRoots).toBeGreaterThan(32);
     expect(firstPass.readyRoots).toBeLessThanOrEqual(32);
     expect(firstPass.pendingRoots).toBe(firstPass.totalRoots - firstPass.readyRoots);
+    const pickableRoots = root.children.filter((child) => child.eventMode === 'static');
+    expect(pickableRoots.length).toBeGreaterThan(0);
+    expect(pickableRoots.length).toBeLessThanOrEqual(33);
 
     let passes = 0;
     while (presentation.getStaticReadiness().status === 'pending' && passes < 500) {
@@ -69,10 +75,13 @@ describe('City presentation readiness', () => {
     const cancelledRoot = new Container3D();
     const cancelledPresentation = createCityPresentationFeature({
       generationId: 8,
+      map: replacementMap,
       parent: cancelledRoot,
       resources: cancelledResources,
       getSeed: () => 22,
       getSelection: () => undefined,
+      onSelection: () => undefined,
+      consumeSelectionGesturePermission: () => true,
     });
     const builder = createCitySimulationGenerator(
       { seed: 22, citySize: 6, stopCount: 6, residentCount: 10, busCount: 1, carCount: 1 },

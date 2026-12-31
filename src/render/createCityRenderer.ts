@@ -7,11 +7,11 @@ import {
   SphereGeometry,
   View3D,
 } from '@pixi/3d';
+import type { Pointer3DEvent } from '@pixi/3d';
 import { Application } from 'pixi.js';
 import type { FeatureDef } from '@forge-ecs/core';
 import { cameraPositionForTarget, screenPanOffset } from './camera-pan';
 import { MAX_CAMERA_DISTANCE, pinchZoomDistance, wheelZoomDistance } from './camera-zoom';
-import { STOP_SHELTER_LAYOUT } from './stop-layout';
 import { segmentWorldTransform } from './segment-transform';
 import { createCityModelResources } from './prefabs';
 import { createCityPresentationFeature } from '../features/presentation/city-presentation-feature';
@@ -19,19 +19,9 @@ import type {
   CityPresentationSelection,
   CityStaticPresentationReadiness,
 } from '../features/presentation/city-presentation-feature';
-import {
-  isTapWithinThreshold,
-  pickEntityAtScreen,
-  type PickableEntityKind,
-} from './entity-picking';
 import { vehicleLocalToWorld, vehicleScale } from './vehicle-layout';
-import type {
-  CityMap,
-  CityRenderFrame,
-  RenderEntityKind,
-  RenderPickableActor,
-  RenderPose,
-} from '../shared/contracts';
+import type { CityMap, CityRenderFrame, RenderEntityKind, RenderPose } from '../shared/contracts';
+import type { CityPresentationKind } from '../features/presentation/components/city-presentation-view';
 
 const SELECTION_COLOR = 0x7bc7ad;
 
@@ -39,8 +29,9 @@ const BOX = new CubeGeometry();
 const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
 
 export interface SceneSelection {
-  readonly kind: RenderEntityKind;
+  readonly kind: CityPresentationKind;
   readonly id: number;
+  readonly components?: readonly string[];
 }
 
 export interface SceneMeshStats {
@@ -53,7 +44,6 @@ export interface CityRenderer {
   render(frame: CityRenderFrame, selection?: SceneSelection): void;
   getSceneMeshStats(): SceneMeshStats;
   setEntityPickHandler(handler: (selection: SceneSelection | undefined) => void): void;
-  setPickableActorsProvider(provider: (alpha: number) => readonly RenderPickableActor[]): void;
   fitCity(): void;
   streetView(): void;
   destroy(): void;
@@ -127,11 +117,10 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   let cityMap: CityMap | undefined;
   let activeStage: RendererPresentationStage | undefined;
   const stages = new Set<RendererPresentationStage>();
+  const selectionPermissionQueues = new Map<number, boolean[]>();
   let presentationSelection: SceneSelection | undefined;
   let destroyed = false;
-  let latestFrame: CityRenderFrame | undefined;
   let entityPickHandler: (selection: SceneSelection | undefined) => void = () => undefined;
-  let pickableActorsProvider: (alpha: number) => readonly RenderPickableActor[] = () => [];
   let fpsWindowStartedAt = performance.now();
   let fpsWindowFrames = 0;
 
@@ -176,21 +165,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       view.root.addChild(mesh);
       selectedPathJoinMeshes.push(mesh);
     }
-  };
-
-  const localToWorld = (
-    centerX: number,
-    centerZ: number,
-    localX: number,
-    localZ: number,
-    rotationY: number,
-  ): { x: number; z: number } => {
-    const cosine = Math.cos(rotationY);
-    const sine = Math.sin(rotationY);
-    return {
-      x: centerX + localX * cosine + localZ * sine,
-      z: centerZ - localX * sine + localZ * cosine,
-    };
   };
 
   const updateSelectionMarker = (
@@ -242,10 +216,23 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
   };
 
   const pointers = new Map<number, { x: number; y: number }>();
+  // The shared tracker handles movement and cancellation. City keeps its primary-button and Shift-pan rule here.
+  const selectionPointerStarts = new Map<
+    number,
+    {
+      readonly x: number;
+      readonly y: number;
+      readonly target: Container3D | null;
+      readonly selectable: boolean;
+      moved: boolean;
+      multiple: boolean;
+      apiSuppressed: boolean;
+      readonly generationId: number | undefined;
+    }
+  >();
   let pinchDistance: number | undefined;
   let gestureMidpoint: { x: number; y: number } | undefined;
   let pointerGesture: 'pan' | 'orbit' | 'pinch' | undefined;
-  let clickStart: { pointerId: number; x: number; y: number } | undefined;
   const pointerMidpoint = (): { x: number; y: number } => {
     const positions = [...pointers.values()];
     const first = positions[0] ?? { x: 0, y: 0 };
@@ -276,73 +263,15 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       updateCamera();
     }
   };
-  const pickAtScreen = (clientX: number, clientY: number): SceneSelection | undefined => {
-    const frame = latestFrame;
-    if (!frame) {
-      return undefined;
-    }
-    const rect = app.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      return undefined;
-    }
-    const pickables = pickableActorsProvider(frame.alpha).map((entity) => {
-      const height = entity.kind === 'resident' ? 0.56 : entity.kind === 'bus' ? 0.72 : 0.42;
-      return {
-        id: entity.id,
-        kind: entity.kind as PickableEntityKind,
-        position: { x: entity.x, y: height, z: entity.z },
-      };
-    });
-    for (const stop of frame.stops) {
-      const sideX = stop.platformPosition.x - stop.position.x;
-      const sideZ = stop.platformPosition.z - stop.position.z;
-      const sideLength = Math.max(0.001, Math.hypot(sideX, sideZ));
-      const rotationY = Math.atan2(sideX / sideLength, sideZ / sideLength);
-      const shelter = localToWorld(
-        stop.platformPosition.x,
-        stop.platformPosition.z,
-        0,
-        STOP_SHELTER_LAYOUT.shelterOutwardOffset,
-        rotationY,
-      );
-      pickables.push({
-        id: stop.id,
-        kind: 'stop',
-        position: { x: shelter.x, y: STOP_SHELTER_LAYOUT.roofHeight / 2, z: shelter.z },
-      });
-    }
-    const picked = pickEntityAtScreen(
-      pickables,
-      {
-        yaw,
-        pitch,
-        distance,
-        targetX,
-        targetY,
-        targetZ,
-        fovDegrees: view.camera.fov ?? 48,
-        viewportWidth: rect.width,
-        viewportHeight: rect.height,
-      },
-      clientX - rect.left,
-      clientY - rect.top,
-    );
-    return picked ? { kind: picked.kind, id: picked.id } : undefined;
-  };
   const pointerDown = (event: PointerEvent): void => {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     app.canvas.setPointerCapture(event.pointerId);
     if (pointers.size === 2) {
-      clickStart = undefined;
       pointerGesture = 'pinch';
       pinchDistance = pointerGap(pointers);
       gestureMidpoint = pointerMidpoint();
     } else {
       pointerGesture = event.button === 2 || event.shiftKey ? 'pan' : 'orbit';
-      clickStart =
-        event.button === 0 && !event.shiftKey
-          ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
-          : undefined;
       if (pointerGesture === 'pan') {
         gestureMidpoint = { x: event.clientX, y: event.clientY };
       }
@@ -355,11 +284,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     }
     const current = { x: event.clientX, y: event.clientY };
     pointers.set(event.pointerId, current);
-    if (clickStart && !isTapWithinThreshold(clickStart.x, clickStart.y, current.x, current.y)) {
-      clickStart = undefined;
-    }
     if (pointers.size >= 2) {
-      clickStart = undefined;
       pointerGesture = 'pinch';
       const nextGap = pointerGap(pointers);
       if (pinchDistance !== undefined) {
@@ -383,20 +308,68 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     }
   };
   const pointerUp = (event: PointerEvent): void => {
-    if (
-      event.type === 'pointerup' &&
-      clickStart?.pointerId === event.pointerId &&
-      pointers.size === 1 &&
-      isTapWithinThreshold(clickStart.x, clickStart.y, event.clientX, event.clientY)
-    ) {
-      entityPickHandler(pickAtScreen(event.clientX, event.clientY));
-    }
     pointers.delete(event.pointerId);
+    selectionPointerStarts.delete(event.pointerId);
     pinchDistance = undefined;
     gestureMidpoint = undefined;
     pointerGesture = undefined;
-    clickStart = undefined;
   };
+  const viewPointerDown = (event: Pointer3DEvent): void => {
+    const multiple = selectionPointerStarts.size > 0;
+    const sameTarget =
+      event.target3D !== null &&
+      [...selectionPointerStarts.values()].some((gesture) => gesture.target === event.target3D);
+    if (multiple) {
+      for (const gesture of selectionPointerStarts.values()) {
+        gesture.multiple = true;
+        if (sameTarget && gesture.target === event.target3D) {
+          gesture.apiSuppressed = true;
+        }
+      }
+    }
+    selectionPointerStarts.set(event.pointerId, {
+      x: event.global.x,
+      y: event.global.y,
+      target: event.target3D,
+      selectable: event.button === 0 && !event.shiftKey && !multiple,
+      moved: false,
+      multiple,
+      apiSuppressed: sameTarget,
+      generationId: activeStage?.generationId,
+    });
+  };
+  const viewPointerMove = (event: Pointer3DEvent): void => {
+    const gesture = selectionPointerStarts.get(event.pointerId);
+    if (gesture && Math.hypot(event.global.x - gesture.x, event.global.y - gesture.y) > 5) {
+      gesture.moved = true;
+    }
+  };
+  const viewPointerUp = (event: Pointer3DEvent): void => {
+    const gesture = selectionPointerStarts.get(event.pointerId);
+    if (!gesture) {
+      return;
+    }
+    if (
+      (!gesture.selectable || gesture.multiple) &&
+      !gesture.apiSuppressed &&
+      !gesture.moved &&
+      gesture.target !== null &&
+      event.target3D === gesture.target &&
+      Math.hypot(event.global.x - gesture.x, event.global.y - gesture.y) <= 5 &&
+      gesture.generationId !== undefined
+    ) {
+      selectionPermissionQueues.get(gesture.generationId)?.push(false);
+    }
+    selectionPointerStarts.delete(event.pointerId);
+  };
+  const viewPointerCancel = (event: Pointer3DEvent): void => {
+    selectionPointerStarts.delete(event.pointerId);
+  };
+  view.on('pointerdown', viewPointerDown);
+  view.on('pointermove', viewPointerMove);
+  view.on('pointerup', viewPointerUp);
+  view.on('pointerupoutside', viewPointerCancel);
+  view.on('pointercancel', viewPointerCancel);
   const wheel = (event: WheelEvent): void => {
     distance = wheelZoomDistance(distance, event.deltaY);
     event.preventDefault();
@@ -455,10 +428,26 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       const root = new Container3D();
       root.visible = false;
       view.root.addChild(root);
+      selectionPermissionQueues.set(generationId, []);
       const presentation = createCityPresentationFeature({
         generationId,
+        map,
         parent: root,
         resources: presentationResources,
+        consumeSelectionGesturePermission() {
+          return selectionPermissionQueues.get(generationId)?.shift() ?? true;
+        },
+        onSelection(selection) {
+          entityPickHandler(
+            selection
+              ? {
+                  kind: selection.kind,
+                  id: selection.id,
+                  ...(selection.components ? { components: selection.components } : {}),
+                }
+              : undefined,
+          );
+        },
         getSeed: () => map.seed ?? 0,
         getSelection: (): CityPresentationSelection | undefined => {
           const current = presentationSelection;
@@ -506,6 +495,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
             cityMap = undefined;
           }
           stages.delete(stage);
+          selectionPermissionQueues.delete(generationId);
           presentation.dispose();
           root.destroy({ children: true, geometry: false, material: false });
         },
@@ -514,7 +504,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       return stage;
     },
     render(frame, selection) {
-      latestFrame = frame;
       presentationSelection = selection;
       const mapChanged = cityMap !== frame.map;
       cityMap = frame.map;
@@ -561,9 +550,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     setEntityPickHandler(handler) {
       entityPickHandler = handler;
     },
-    setPickableActorsProvider(provider) {
-      pickableActorsProvider = provider;
-    },
     fitCity,
     streetView,
     destroy() {
@@ -578,6 +564,11 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       app.canvas.removeEventListener('pointercancel', pointerUp);
       app.canvas.removeEventListener('wheel', wheel);
       app.canvas.removeEventListener('contextmenu', contextMenu);
+      view.off('pointerdown', viewPointerDown);
+      view.off('pointermove', viewPointerMove);
+      view.off('pointerup', viewPointerUp);
+      view.off('pointerupoutside', viewPointerCancel);
+      view.off('pointercancel', viewPointerCancel);
       for (const value of materials.values()) {
         value.destroy();
       }

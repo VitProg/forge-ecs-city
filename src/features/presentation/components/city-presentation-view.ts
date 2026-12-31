@@ -30,7 +30,8 @@ export type CityPresentationKind =
   | 'ground'
   | 'entrance'
   | 'stop'
-  | 'streetlight';
+  | 'streetlight'
+  | 'road-surface';
 export type CityActorPresentationKind = 'resident' | 'car' | 'bus';
 
 /** Typed model instance owned by one City actor entity. */
@@ -54,20 +55,27 @@ export interface CityPresentationViewData {
   model: CityPresentationModel | undefined;
   appliedBodyColor: number | undefined;
   bridgeOwned: boolean;
+  bridgeReady: boolean;
 }
 
 /** Releases an entity-owned model without touching renderer-shared geometry or materials. */
 export const CityPresentationView = component<CityPresentationViewData>(
-  () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false }),
+  () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false, bridgeReady: false }),
   {
     name: 'CityPresentationView',
-    clone: () => ({ model: undefined, appliedBodyColor: undefined, bridgeOwned: false }),
+    clone: () => ({
+      model: undefined,
+      appliedBodyColor: undefined,
+      bridgeOwned: false,
+      bridgeReady: false,
+    }),
     onDelete(view) {
       if (!view.bridgeOwned) {
         view.model?.prefab.dispose();
       }
       view.model = undefined;
       view.bridgeOwned = false;
+      view.bridgeReady = false;
     },
   },
 );
