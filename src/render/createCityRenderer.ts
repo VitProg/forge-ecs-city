@@ -796,149 +796,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       }
     }
 
-    for (const stop of map.stops) {
-      const sideX = stop.platformPosition.x - stop.position.x;
-      const sideZ = stop.platformPosition.y - stop.position.y;
-      const sideLength = Math.max(0.001, Math.hypot(sideX, sideZ));
-      const platformNormalX = sideX / sideLength;
-      const platformNormalZ = sideZ / sideLength;
-      const platformRotation = Math.atan2(platformNormalX, platformNormalZ);
-      const platformApron = localToWorld(
-        stop.platformPosition.x,
-        stop.platformPosition.y,
-        0,
-        STOP_SHELTER_LAYOUT.platformOutwardOffset,
-        platformRotation,
-      );
-      addBox(
-        `stop-platform-${stop.id}`,
-        PALETTE.sidewalk,
-        { x: platformApron.x, y: 0.095, z: platformApron.z },
-        { x: STOP_SHELTER_LAYOUT.platformLength, y: 0.14, z: STOP_SHELTER_LAYOUT.platformDepth },
-        platformRotation,
-      );
-
-      const shelterCenter = localToWorld(
-        stop.platformPosition.x,
-        stop.platformPosition.y,
-        0,
-        STOP_SHELTER_LAYOUT.shelterOutwardOffset,
-        platformRotation,
-      );
-      addBox(
-        `stop-shelter-roof-${stop.id}`,
-        PALETTE.frame,
-        { x: shelterCenter.x, y: STOP_SHELTER_LAYOUT.roofHeight, z: shelterCenter.z },
-        {
-          x: STOP_SHELTER_LAYOUT.shelterLength,
-          y: 0.14,
-          z: STOP_SHELTER_LAYOUT.shelterDepth,
-        },
-        platformRotation,
-        true,
-      );
-      for (const localX of [-0.68, 0.68]) {
-        for (const localZ of [-0.22, 0.22]) {
-          const support = localToWorld(
-            shelterCenter.x,
-            shelterCenter.z,
-            localX,
-            localZ,
-            platformRotation,
-          );
-          addBox(
-            `stop-shelter-post-${stop.id}-${localX}-${localZ}`,
-            PALETTE.ink,
-            { x: support.x, y: 1.04, z: support.z },
-            { x: 0.07, y: 2.08, z: 0.07 },
-            platformRotation,
-            true,
-          );
-        }
-      }
-      addLocalBox(
-        `stop-shelter-back-${stop.id}`,
-        PALETTE.glass,
-        shelterCenter.x,
-        shelterCenter.z,
-        0,
-        1.16,
-        0.23,
-        { x: 1.34, y: 1.72, z: 0.06 },
-        platformRotation,
-        true,
-      );
-      addLocalBox(
-        `stop-shelter-side-${stop.id}`,
-        PALETTE.frame,
-        shelterCenter.x,
-        shelterCenter.z,
-        -0.65,
-        1.04,
-        0,
-        { x: 0.08, y: 1.42, z: 0.46 },
-        platformRotation,
-        true,
-      );
-      addLocalBox(
-        `stop-bench-seat-${stop.id}`,
-        PALETTE.coral,
-        shelterCenter.x,
-        shelterCenter.z,
-        0,
-        0.62,
-        0.12,
-        { x: 0.92, y: 0.12, z: 0.18 },
-        platformRotation,
-        true,
-      );
-      addLocalBox(
-        `stop-bench-back-${stop.id}`,
-        PALETTE.ink,
-        shelterCenter.x,
-        shelterCenter.z,
-        0,
-        0.88,
-        0.2,
-        { x: 0.92, y: 0.42, z: 0.08 },
-        platformRotation,
-      );
-
-      addBox(
-        `stop-${stop.id}`,
-        PALETTE.yellow,
-        {
-          x: stop.platformPosition.x + platformNormalX * 0.32,
-          y: 0.55,
-          z: stop.platformPosition.y + platformNormalZ * 0.32,
-        },
-        { x: 0.09, y: 1.9, z: 0.09 },
-        platformRotation,
-      );
-      addBox(
-        `stop-sign-${stop.id}`,
-        PALETTE.ink,
-        {
-          x: stop.platformPosition.x + platformNormalX * 0.32,
-          y: 1.85,
-          z: stop.platformPosition.y + platformNormalZ * 0.32,
-        },
-        { x: 0.72, y: 0.42, z: 0.11 },
-        platformRotation,
-      );
-      addBox(
-        `stop-sign-route-${stop.id}`,
-        PALETTE.yellow,
-        {
-          x: stop.platformPosition.x + platformNormalX * 0.4,
-          y: 1.86,
-          z: stop.platformPosition.y + platformNormalZ * 0.4,
-        },
-        { x: 0.48, y: 0.1, z: 0.05 },
-        platformRotation,
-      );
-    }
-
     if (windowTransforms.length > 0) {
       windowBatch = new BatchedMesh3D({
         size: windowTransforms.length,
@@ -964,7 +821,12 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       if (
         key.startsWith('office-tower-') ||
         key.startsWith('office-annex-') ||
-        key.startsWith('office-entry-')
+        key.startsWith('office-entry-') ||
+        key.startsWith('stop-platform-') ||
+        key.startsWith('stop-shelter-') ||
+        key.startsWith('stop-bench-') ||
+        key.startsWith('stop-sign-') ||
+        /^stop-.+/.test(key)
       ) {
         mesh.parent?.removeChild(mesh);
         mesh.destroy({ children: false, geometry: false, material: false });

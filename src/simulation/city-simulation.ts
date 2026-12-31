@@ -19,6 +19,7 @@ import { ResidentDomain, TravelChoiceChannel } from '../features/pedestrians/tra
 import { Position, PreviousPosition } from '../features/movement/components/position';
 import { NodeData } from '../features/city-map/components/node-data';
 import { CityStaticVisual } from '../features/city-map/components/static-visual-data';
+import { CityStopVisual } from '../features/city-map/components/city-stop-visual';
 import { createCityStaticVisualLayout } from '../features/city-map/static-visual-layout';
 import { ResidentData } from '../features/pedestrians/components/resident-data';
 import { TravelUtility } from '../features/pedestrians/components/travel-utility';
@@ -346,6 +347,13 @@ export function* createCitySimulationGenerator(
         const entity = nodeEntities.get(stop.platformNodeId);
 
         if (entity) {
+          const sideX = stop.platformPosition.x - stop.position.x;
+          const sideY = stop.platformPosition.y - stop.position.y;
+          const sideLength = Math.max(0.001, Math.hypot(sideX, sideY));
+          entity.set(CityStopVisual, {
+            stopId: stop.id,
+            rotationY: Math.atan2(sideX / sideLength, sideY / sideLength),
+          });
           stopEntities.push(entity);
         }
         yield* recordBuildOperation(progress, 'stop-references');

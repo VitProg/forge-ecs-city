@@ -6,7 +6,7 @@
 
 ## Актуально
 
-Текущий checkpoint находится в разделе [результатов City](#текущий-checkpoint-city): динамические сущности и house/tree views управляются через ECS с лимитом 32 статичных views за кадр; layout и ECS spawn staged. Остались office/road/props и batch-окна в renderer. Shared packages ещё не подключены к City и не опубликованы. Активны два агента Luna medium. Разделы ниже фиксируют более ранние этапы и не должны восприниматься как текущий список оставшихся работ.
+Текущий checkpoint находится в разделе [результатов City](#текущий-checkpoint-city): динамика, house/tree/office и stop/shelter views проходят через ECS, с лимитом 32 статичных views за кадр; layout и ECS spawn staged. Roads, props и batch-окна остаются renderer-owned, shared packages не подключены и не опубликованы. Разделы ниже фиксируют более ранние этапы и не должны восприниматься как текущий список оставшихся работ.
 
 ## Исходная точка
 
@@ -171,5 +171,5 @@ createFixedCityMapGenerator действительно останавливае�
 
 ## Текущий checkpoint City
 
-Динамические сущности и house/tree/office volumes проходят через ECS; создание ограничено 32 статичными views за кадр, а office windows остаются в renderer-owned batch. Layout и ECS spawn разделены на staged-фазы.
-Roads, props и остальные static batch-модели остаются renderer-owned. API общих библиотек типизированы, но новые библиотеки в City ещё не интегрированы и не опубликованы.
+Динамические сущности, house/tree/office volumes и shelter-модели проходят через ECS; stop view висит на существующем platform-node entity, создание ограничено 32 views за кадр, а office windows остаются в renderer-owned batch.
+Layout и ECS spawn разделены на staged-фазы; roads и props остаются renderer-owned, shared packages не подключены и не опубликованы.

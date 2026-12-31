@@ -8,6 +8,8 @@ export { createOfficePrefab } from './office';
 export type { OfficePrefabOptions, OfficePrefabParts } from './office';
 export { createTreePrefab } from './tree';
 export type { TreePrefabParts } from './tree';
+export { createShelterPrefab } from './shelter';
+export type { ShelterPrefabParts } from './shelter';
 export type {
   CityPrefab,
   ResidentPrefabOptions,

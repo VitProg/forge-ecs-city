@@ -10,12 +10,15 @@ import { carPaintColor } from '../../render/vehicle-layout';
 import { pedestrianRadius } from '../../simulation/pedestrian-crowd';
 import { CityPresentationView } from './components/city-presentation-view';
 import { CityStaticVisual } from '../city-map/components/static-visual-data';
+import { CityStopVisual } from '../city-map/components/city-stop-visual';
+import type { CityStopVisualData } from '../city-map/components/city-stop-visual';
 import {
   createBusPrefab,
   createCarPrefab,
   createHousePrefab,
   createOfficePrefab,
   createResidentPrefab,
+  createShelterPrefab,
   createTreePrefab,
 } from '../../render/prefabs';
 import type {
@@ -41,11 +44,11 @@ export interface CityPresentationFeatureOptions {
   readonly resources: CityModelResources;
   readonly getSeed: () => number;
   readonly getSelection: () => CityPresentationSelection | undefined;
-  /** Maximum number of missing static house/office/tree roots created per render pass. */
+  /** Maximum number of missing static and stop roots created per render pass. */
   readonly staticCreationBudget?: number;
 }
 
-/** Registers resident, car, and bus model references directly on their simulation entities. */
+/** Registers City model references directly on their simulation entities. */
 export function createCityPresentationFeature(options: CityPresentationFeatureOptions) {
   const staticCreationBudget = options.staticCreationBudget ?? 32;
 
@@ -80,6 +83,17 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
         });
         ecs.query(all(Position, CityStaticVisual, CityPresentationView)).forEach((entity) => {
           syncStaticPose(entity);
+        });
+        ecs.query(all(Position, CityStopVisual), none(CityPresentationView)).forEach((entity) => {
+          if (remainingCreations <= 0) {
+            return;
+          }
+
+          syncStopEntity(entity, entity.read(CityStopVisual), options);
+          remainingCreations -= 1;
+        });
+        ecs.query(all(Position, CityStopVisual, CityPresentationView)).forEach((entity) => {
+          syncStopPose(entity);
         });
       }, 1000);
     },
@@ -160,6 +174,53 @@ function syncStaticEntity(
   }
 
   syncStaticPose(entity);
+}
+
+function syncStopEntity(
+  entity: Entity,
+  visual: CityStopVisualData,
+  options: CityPresentationFeatureOptions,
+): void {
+  let view = entity.tryGet(CityPresentationView);
+
+  if (view?.model && view.model.kind !== 'stop') {
+    entity.delete(CityPresentationView);
+    view = undefined;
+  }
+
+  if (!view) {
+    entity.set(CityPresentationView, { model: undefined });
+    view = entity.ref(CityPresentationView);
+  }
+
+  if (!view.model) {
+    const model = { kind: 'stop' as const, prefab: createShelterPrefab(options.resources) };
+
+    try {
+      view.model = model;
+      model.prefab.root.eventMode = 'passive';
+      options.parent.addChild(model.prefab.root);
+    } catch (error) {
+      view.model = undefined;
+      model.prefab.dispose();
+      throw error;
+    }
+  }
+
+  syncStopPose(entity, visual);
+}
+
+function syncStopPose(entity: Entity, visual = entity.read(CityStopVisual)): void {
+  const model = entity.tryGet(CityPresentationView)?.model;
+
+  if (!model || model.kind !== 'stop') {
+    return;
+  }
+
+  const position = entity.read(Position);
+  model.prefab.root.position.set(position.x, 0, position.y);
+  model.prefab.root.rotation.y = visual.rotationY;
+  model.prefab.root.visible = true;
 }
 
 function createStaticModel(
