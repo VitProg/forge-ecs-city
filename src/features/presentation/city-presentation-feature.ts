@@ -223,7 +223,7 @@ export function createCityPresentationFeature(options: CityPresentationFeatureOp
           remainingCreations -= 1;
         });
         ecs.query(all(Position, CityStopVisual, CityPresentationView)).forEach((entity) => {
-          syncStopPose(entity);
+          syncStopPose(entity, options);
         });
       }, 1000);
     },
@@ -571,7 +571,6 @@ function syncEntity(
         appliedBodyColor: undefined,
         bridgeOwned: false,
       });
-      view = entity.ref(CityPresentationView);
     }
 
     if (!entity.has(Pixi3DDynamic)) {
@@ -693,10 +692,14 @@ function syncStopEntity(
     }
   }
 
-  syncStopPose(entity, visual);
+  syncStopPose(entity, options, visual);
 }
 
-function syncStopPose(entity: Entity, visual = entity.read(CityStopVisual)): void {
+function syncStopPose(
+  entity: Entity,
+  options: CityPresentationFeatureOptions,
+  visual = entity.read(CityStopVisual),
+): void {
   const model = entity.tryGet(CityPresentationView)?.model;
 
   if (!model || model.kind !== 'stop') {
@@ -707,6 +710,11 @@ function syncStopPose(entity: Entity, visual = entity.read(CityStopVisual)): voi
   model.prefab.root.position.set(position.x, 0, position.y);
   model.prefab.root.rotation.y = visual.rotationY;
   model.prefab.root.visible = true;
+  const selection = options.getSelection();
+  const isSelected = selection?.kind === 'stop' && selection.id === entity.id;
+  for (const outline of model.prefab.parts.selectionOutline) {
+    outline.visible = isSelected;
+  }
 }
 
 function createStaticModel(

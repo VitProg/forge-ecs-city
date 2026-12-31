@@ -10,11 +10,13 @@ const COLORS = {
   coral: 0xe27d61,
   glass: 0x9ec5c8,
   frame: 0xdad7c8,
+  selection: 0x7bc7ad,
 } as const;
 
 /** Mesh handles owned by one shelter prefab. */
 export interface ShelterPrefabParts {
   readonly meshes: readonly Mesh3D[];
+  readonly selectionOutline: readonly [Mesh3D, Mesh3D, Mesh3D, Mesh3D];
 }
 
 /** Creates the platform, shelter, bench, and stop sign using shared City resources. */
@@ -109,7 +111,37 @@ export function createShelterPrefab(resources: CityModelResources): CityPrefab<S
     addBox(COLORS.ink, 0, 1.85, 0.32, 0.72, 0.42, 0.11);
     addBox(COLORS.yellow, 0, 1.86, 0.4, 0.48, 0.1, 0.05);
 
-    return resources.createPrefab(root, { meshes });
+    const margin = 0.12;
+    const halfLength = STOP_SHELTER_LAYOUT.platformLength / 2 + margin;
+    const halfDepth = STOP_SHELTER_LAYOUT.platformDepth / 2 + margin;
+    const borderWidth = 0.055;
+    const outlineParts = [
+      { x: 0, z: -halfDepth, scaleX: halfLength * 2, scaleZ: borderWidth },
+      { x: 0, z: halfDepth, scaleX: halfLength * 2, scaleZ: borderWidth },
+      { x: -halfLength, z: 0, scaleX: borderWidth, scaleZ: halfDepth * 2 },
+      { x: halfLength, z: 0, scaleX: borderWidth, scaleZ: halfDepth * 2 },
+    ] as const;
+    const createOutlineMesh = (part: (typeof outlineParts)[number]): Mesh3D => {
+      const mesh = resources.createMesh(
+        root,
+        resources.cube(),
+        resources.material({ color: COLORS.selection }),
+        { castShadow: false, receiveShadow: false },
+      );
+      mesh.position.set(part.x, 0.185, STOP_SHELTER_LAYOUT.platformOutwardOffset + part.z);
+      mesh.scale.set(part.scaleX, 0.025, part.scaleZ);
+      mesh.visible = false;
+      meshes.push(mesh);
+      return mesh;
+    };
+    const selectionOutline = [
+      createOutlineMesh(outlineParts[0]),
+      createOutlineMesh(outlineParts[1]),
+      createOutlineMesh(outlineParts[2]),
+      createOutlineMesh(outlineParts[3]),
+    ] as const;
+
+    return resources.createPrefab(root, { meshes, selectionOutline });
   } catch (error) {
     resources.discardRoot(root);
     throw error;

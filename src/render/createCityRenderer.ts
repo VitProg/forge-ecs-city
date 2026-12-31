@@ -123,9 +123,7 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
     getSelection: (): CityPresentationSelection | undefined => {
       const current = presentationSelection;
 
-      return current && current.kind !== 'stop'
-        ? { kind: current.kind, id: current.id }
-        : undefined;
+      return current ? { kind: current.kind, id: current.id } : undefined;
     },
   });
 
@@ -213,51 +211,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
       mesh.position.set(world.x, world.y, world.z);
       mesh.scale.set(local.scale.x, local.scale.y, local.scale.z);
       mesh.rotation.y = pose.rotationY;
-      mesh.visible = true;
-    }
-  };
-
-  const updateSelectedStopMarker = (frame: CityRenderFrame, selection?: SceneSelection): void => {
-    if (selection?.kind !== 'stop') {
-      return;
-    }
-    const stop = frame.stops.find((candidate) => candidate.id === selection.id);
-    if (!stop) {
-      return;
-    }
-    const sideX = stop.platformPosition.x - stop.position.x;
-    const sideZ = stop.platformPosition.z - stop.position.z;
-    const sideLength = Math.max(0.001, Math.hypot(sideX, sideZ));
-    const normalX = sideX / sideLength;
-    const normalZ = sideZ / sideLength;
-    const rotationY = Math.atan2(normalX, normalZ);
-    const center = localToWorld(
-      stop.platformPosition.x,
-      stop.platformPosition.z,
-      0,
-      STOP_SHELTER_LAYOUT.platformOutwardOffset,
-      rotationY,
-    );
-    const margin = 0.12;
-    const halfLength = STOP_SHELTER_LAYOUT.platformLength / 2 + margin;
-    const halfDepth = STOP_SHELTER_LAYOUT.platformDepth / 2 + margin;
-    const borderWidth = 0.055;
-    const parts = [
-      { x: 0, z: -halfDepth, scaleX: halfLength * 2, scaleZ: borderWidth },
-      { x: 0, z: halfDepth, scaleX: halfLength * 2, scaleZ: borderWidth },
-      { x: -halfLength, z: 0, scaleX: borderWidth, scaleZ: halfDepth * 2 },
-      { x: halfLength, z: 0, scaleX: borderWidth, scaleZ: halfDepth * 2 },
-    ];
-    for (let index = 0; index < selectionMeshes.length; index += 1) {
-      const mesh = selectionMeshes[index];
-      const part = parts[index];
-      if (!mesh || !part) {
-        continue;
-      }
-      const position = localToWorld(center.x, center.z, part.x, part.z, rotationY);
-      mesh.position.set(position.x, 0.185, position.z);
-      mesh.scale.set(part.scaleX, 0.025, part.scaleZ);
-      mesh.rotation.y = rotationY;
       mesh.visible = true;
     }
   };
@@ -517,7 +470,6 @@ export async function createCityRenderer(host: HTMLElement): Promise<CityRendere
         fitCity();
       }
       updateEntities(frame, selection);
-      updateSelectedStopMarker(frame, selection);
       updateSelectedPath(frame);
       updateCamera();
       try {
