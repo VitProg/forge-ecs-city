@@ -26,10 +26,18 @@ export function createTransitFeature(options: TransitFeatureOptions) {
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext; map: CityMap; policy: BusMovementPolicy },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: BusMovementPolicy }>
+          SystemDefinition<{
+            getContext: () => SimulationContext;
+            map: CityMap;
+            policy: BusMovementPolicy;
+          }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map, policy: options.busMovementPolicy };
+            return {
+              getContext: options.getContext,
+              map: options.map,
+              policy: options.busMovementPolicy,
+            };
           },
           update({ getContext, map, policy }, dt, world): void {
             const context = getContext();
@@ -39,7 +47,10 @@ export function createTransitFeature(options: TransitFeatureOptions) {
         60,
       );
       ecs.systems.addUpdate(
-        createSystem<{ getContext: () => SimulationContext }, SystemDefinition<{ getContext: () => SimulationContext }>>({
+        createSystem<
+          { getContext: () => SimulationContext },
+          SystemDefinition<{ getContext: () => SimulationContext }>
+        >({
           createContext() {
             return { getContext: options.getContext };
           },
@@ -54,10 +65,18 @@ export function createTransitFeature(options: TransitFeatureOptions) {
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext; map: CityMap; policy: BusStopPolicy },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: BusStopPolicy }>
+          SystemDefinition<{
+            getContext: () => SimulationContext;
+            map: CityMap;
+            policy: BusStopPolicy;
+          }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map, policy: options.busStopPolicy };
+            return {
+              getContext: options.getContext,
+              map: options.map,
+              policy: options.busStopPolicy,
+            };
           },
           update({ getContext, map, policy }, _dt, world): void {
             processBusStops(getContext(), world, map, policy);

@@ -18,8 +18,18 @@ const map = {
     { id: 'east', position: { x: 5, y: 0 } },
   ],
 } as unknown as CityMap;
-const incoming = { id: 'west-junction', from: 'west', to: 'junction', length: 5 } as CityMap['edges'][number];
-const outgoing = { id: 'junction-east', from: 'junction', to: 'east', length: 5 } as CityMap['edges'][number];
+const incoming = {
+  id: 'west-junction',
+  from: 'west',
+  to: 'junction',
+  length: 5,
+} as CityMap['edges'][number];
+const outgoing = {
+  id: 'junction-east',
+  from: 'junction',
+  to: 'east',
+  length: 5,
+} as CityMap['edges'][number];
 
 function points(...coordinates: readonly (readonly [number, number])[]): Point2[] {
   return coordinates.map(([x, y]) => ({ x, y }));

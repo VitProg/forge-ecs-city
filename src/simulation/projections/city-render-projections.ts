@@ -7,7 +7,10 @@ import { pedestrianRadius } from '../../features/pedestrians/utils/pedestrian-cr
 import { BusData } from '../../features/transit/components/bus-data';
 import { WaitingAt, OnBus } from '../../features/transit/relations/passenger-relations';
 import { CarData } from '../../features/traffic/components/car-data';
-import { readCarPathProgress, type CarPathProgress } from '../../features/traffic/prepared-car-path';
+import {
+  readCarPathProgress,
+  type CarPathProgress,
+} from '../../features/traffic/prepared-car-path';
 import {
   createVehicleTurnPath,
   getPolylineLength,

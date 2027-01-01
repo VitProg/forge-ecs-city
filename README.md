@@ -60,6 +60,7 @@ CPU profiling and optimization results are documented in [Performance measuremen
 The source is organized by feature under `src/features/`. Map, generation, movement, pedestrians, traffic, transit, presentation, and DevTools each have their own domain boundary. `src/simulation/city-simulation.ts` is a small facade, `src/simulation/runtime/create-city-runtime.ts` assembles the actual world, and `src/simulation/projections/city-render-projections.ts` owns render and picking reads. See the [City architecture overview](docs/CITY_ARCHITECTURE.md) for the module map and frame-read contract.
 
 The browser requests a sparse frame without per-entity render records. The no-argument `readFrame()` API keeps those records for headless consumers. The fixed-map generator remains a large file under the City Map feature, and the presentation feature remains large as well. This describes the current source boundaries and does not claim that every file is small or that the whole worktree is clean.
+
 ## License
 
 MIT. Author: VitProg. See [LICENSE](LICENSE).

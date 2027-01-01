@@ -16,7 +16,11 @@ export function getPolylineLength(points: readonly Point2[]): number {
 }
 
 /** Returns a point on a polyline with an optional lane offset. */
-export function pointOnPolyline(points: readonly Point2[], routeDistance: number, laneOffset = 0): Point2 {
+export function pointOnPolyline(
+  points: readonly Point2[],
+  routeDistance: number,
+  laneOffset = 0,
+): Point2 {
   let remaining = routeDistance;
   for (let index = 1; index < points.length; index += 1) {
     const from = points[index - 1];
@@ -166,27 +170,52 @@ export function createVehicleTurnPath(
   const incomingDirection = directionVectorOfRoadEdge(map, incoming, nodesById);
   const outgoingDirection = directionVectorOfRoadEdge(map, outgoing, nodesById);
   const start = {
-    x: junction.position.x - incomingDirection.x * CAR_TURN_ENTRY_DISTANCE - incomingDirection.y * laneOffset,
-    y: junction.position.y - incomingDirection.y * CAR_TURN_ENTRY_DISTANCE + incomingDirection.x * laneOffset,
+    x:
+      junction.position.x -
+      incomingDirection.x * CAR_TURN_ENTRY_DISTANCE -
+      incomingDirection.y * laneOffset,
+    y:
+      junction.position.y -
+      incomingDirection.y * CAR_TURN_ENTRY_DISTANCE +
+      incomingDirection.x * laneOffset,
   };
   const end = {
-    x: junction.position.x + outgoingDirection.x * CAR_TURN_EXIT_DISTANCE - outgoingDirection.y * laneOffset,
-    y: junction.position.y + outgoingDirection.y * CAR_TURN_EXIT_DISTANCE + outgoingDirection.x * laneOffset,
+    x:
+      junction.position.x +
+      outgoingDirection.x * CAR_TURN_EXIT_DISTANCE -
+      outgoingDirection.y * laneOffset,
+    y:
+      junction.position.y +
+      outgoingDirection.y * CAR_TURN_EXIT_DISTANCE +
+      outgoingDirection.x * laneOffset,
   };
-  const controlOne = { x: start.x + incomingDirection.x * 1.25, y: start.y + incomingDirection.y * 1.25 };
-  const controlTwo = { x: end.x - outgoingDirection.x * 1.25, y: end.y - outgoingDirection.y * 1.25 };
+  const controlOne = {
+    x: start.x + incomingDirection.x * 1.25,
+    y: start.y + incomingDirection.y * 1.25,
+  };
+  const controlTwo = {
+    x: end.x - outgoingDirection.x * 1.25,
+    y: end.y - outgoingDirection.y * 1.25,
+  };
   const points: Point2[] = [start];
   for (let sample = 1; sample <= 20; sample += 1) {
     const t = sample / 20;
     const inverse = 1 - t;
     points.push({
-      x: inverse ** 3 * start.x + 3 * inverse ** 2 * t * controlOne.x + 3 * inverse * t ** 2 * controlTwo.x + t ** 3 * end.x,
-      y: inverse ** 3 * start.y + 3 * inverse ** 2 * t * controlOne.y + 3 * inverse * t ** 2 * controlTwo.y + t ** 3 * end.y,
+      x:
+        inverse ** 3 * start.x +
+        3 * inverse ** 2 * t * controlOne.x +
+        3 * inverse * t ** 2 * controlTwo.x +
+        t ** 3 * end.x,
+      y:
+        inverse ** 3 * start.y +
+        3 * inverse ** 2 * t * controlOne.y +
+        3 * inverse * t ** 2 * controlTwo.y +
+        t ** 3 * end.y,
     });
   }
   return points;
 }
-
 
 /** Converts a planar direction into the renderer's yaw convention. */
 export function rotationYFromPlanarDirection(direction: Point2): number {

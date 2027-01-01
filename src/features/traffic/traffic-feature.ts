@@ -7,7 +7,10 @@ import type { SimulationContext } from '../contracts/context';
 import { CarData } from './components/car-data';
 import { moveCars, type CarMovementPolicy } from './systems/move-cars';
 import { refreshCrossingOccupancy } from './systems/refresh-crossing-occupancy';
-import { resolveJunctionTraffic, type JunctionTrafficPolicy } from './systems/resolve-junction-traffic';
+import {
+  resolveJunctionTraffic,
+  type JunctionTrafficPolicy,
+} from './systems/resolve-junction-traffic';
 
 /** Configuration for traffic system registration and domain policies. */
 export interface TrafficFeatureOptions {
@@ -30,7 +33,10 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
     },
     registerSystems(ecs): void {
       ecs.systems.addUpdate(
-        createSystem<{ getContext: () => SimulationContext }, SystemDefinition<{ getContext: () => SimulationContext }>>({
+        createSystem<
+          { getContext: () => SimulationContext },
+          SystemDefinition<{ getContext: () => SimulationContext }>
+        >({
           createContext() {
             return { getContext: options.getContext };
           },
@@ -43,10 +49,18 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext; map: CityMap; policy: JunctionTrafficPolicy },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: JunctionTrafficPolicy }>
+          SystemDefinition<{
+            getContext: () => SimulationContext;
+            map: CityMap;
+            policy: JunctionTrafficPolicy;
+          }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map, policy: options.junctionPolicy };
+            return {
+              getContext: options.getContext,
+              map: options.map,
+              policy: options.junctionPolicy,
+            };
           },
           update({ getContext, map, policy }): void {
             const context = getContext();
@@ -58,10 +72,18 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
       ecs.systems.addUpdate(
         createSystem<
           { getContext: () => SimulationContext; map: CityMap; policy: CarMovementPolicy },
-          SystemDefinition<{ getContext: () => SimulationContext; map: CityMap; policy: CarMovementPolicy }>
+          SystemDefinition<{
+            getContext: () => SimulationContext;
+            map: CityMap;
+            policy: CarMovementPolicy;
+          }>
         >({
           createContext() {
-            return { getContext: options.getContext, map: options.map, policy: options.carMovementPolicy };
+            return {
+              getContext: options.getContext,
+              map: options.map,
+              policy: options.carMovementPolicy,
+            };
           },
           update({ getContext, map, policy }, dt, world): void {
             const context = getContext();

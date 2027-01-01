@@ -10,8 +10,6 @@ Las entidades ECS no corresponden una a una con las mallas de render. Una casa e
 
 Las intersecciones no tienen semáforos. Coches y autobuses tienen prioridad por la derecha, los giros a la izquierda ceden el paso al tráfico que viene de frente y los vehículos ceden ante peatones en los pasos. Antes de cruzar, los peatones miran durante 0,9 segundos de simulación. Cada vehículo comprueba su carril real y trayectoria de giro respecto al paso de cebra concreto, lo que permite que siga circulando tráfico no relacionado. La entrada también requiere espacio en el carril de salida seleccionado para coches y autobuses. Si no hay progreso de ruta durante 30 segundos de simulación, una ventana de prioridad de emergencia libera la espera obsoleta; un residente que espera el autobús puede continuar a pie. La ocupación activa de los pasos y la distancia física de seguimiento siguen siendo obligatorias.
 
-
-
 ## Controles
 
 - Pausa o reanuda la simulación, avanza un paso fijo o reinicia el preset actual.
@@ -62,6 +60,7 @@ Los perfiles de CPU y los resultados de optimización están documentados en [me
 El código se organiza por feature bajo `src/features/`. Mapa, generación, movimiento, peatones, tráfico, transporte, presentación y DevTools tienen límites propios. `src/simulation/city-simulation.ts` es una fachada pequeña, `src/simulation/runtime/create-city-runtime.ts` ensambla el mundo real y `src/simulation/projections/city-render-projections.ts` gestiona las lecturas de render y picking. Consulta el [resumen de arquitectura City](docs/CITY_ARCHITECTURE.md) para ver el mapa de módulos y el contrato de lectura de frames.
 
 El navegador solicita un frame disperso sin registros de render por entidad. La llamada `readFrame()` sin argumentos conserva esos registros para consumidores headless. El generador del mapa fijo sigue siendo un archivo grande dentro de la feature City Map y la feature de presentación también sigue siendo grande. Esta descripción refleja los límites actuales del código y no afirma que cada archivo sea pequeño ni que todo el worktree esté limpio.
+
 ## Licencia
 
 MIT. Autor: VitProg. Consulta [LICENSE](LICENSE).

@@ -29,18 +29,19 @@
 | B7  | B        | City использует общий Pixi 3D bridge; локальная фича оставляет только модели и городские эффекты                 | Общая поза из B2; bridge уже готов       |
 | B8  | B        | Выбор, подсветка, маршрут, inspector и metrics читают ECS; удалить лишние maps/frame-копии                       | B6 + B7                                  |
 | B9  | B        | Удалить старые исполнители и завершить разбиение крупных файлов по фичам                                         | B3–B8                                    |
+
 ## Проверенный source checkpoint
 
 Source в commit `6cbdf9a` typecheck прошёл, выбранные проверки дали 70/70 passing tests. Полный suite и production build не запускались.
 
-| Блок | Состояние источника |
-| --- | --- |
-| B1 | Установлены Core 0.5.3 и Spatial 0.2.0 из registry. Car path sampling использует вынесенную traffic geometry. |
-| B2 | CarData и BusData разделены между Traffic и Transit. Общие транспортные компоненты и CarTag/BusTag ещё не добавлены, поэтому блок открыт. |
-| B3–B6 | Общий path executor, traffic clearance, crowd/spatial, Transit и статические ECS/presentation owners подключены через feature-owned systems и factories. |
-| B7 | Pixi 3D bridge подключён через опубликованный пакет. City сохраняет собственные модели и presentation-политику. |
-| B8 | Runtime читает разреженный frame, выбор, route details и pickable poses идут через ECS projections. `readFrame()` остаётся для реальных UI и headless-потребителей. |
-| B9 | Coordinator и domain loops разделены. Фиксированный map generator только перемещён в `city-map/setup`, не декомпозирован; крупные presentation/projection файлы остаются отдельными задачами аудита. |
+| Блок  | Состояние источника                                                                                                                                                                                  |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B1    | Установлены Core 0.5.3 и Spatial 0.2.0 из registry. Car path sampling использует вынесенную traffic geometry.                                                                                        |
+| B2    | CarData и BusData разделены между Traffic и Transit. Общие транспортные компоненты и CarTag/BusTag ещё не добавлены, поэтому блок открыт.                                                            |
+| B3–B6 | Общий path executor, traffic clearance, crowd/spatial, Transit и статические ECS/presentation owners подключены через feature-owned systems и factories.                                             |
+| B7    | Pixi 3D bridge подключён через опубликованный пакет. City сохраняет собственные модели и presentation-политику.                                                                                      |
+| B8    | Runtime читает разреженный frame, выбор, route details и pickable poses идут через ECS projections. `readFrame()` остаётся для реальных UI и headless-потребителей.                                  |
+| B9    | Coordinator и domain loops разделены. Фиксированный map generator только перемещён в `city-map/setup`, не декомпозирован; крупные presentation/projection файлы остаются отдельными задачами аудита. |
 
 Эти статусы описывают source и адресные проверки. Они не означают, что выполнен полный suite, production build или весь B9 architecture audit.
 

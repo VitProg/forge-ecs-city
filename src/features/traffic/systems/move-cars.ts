@@ -6,7 +6,11 @@ import { chooseRoadDestinationPlan, chooseNextRoadEdge } from '../utils/traffic-
 import { Position } from '@forge-ecs/movement';
 import { CarData } from '../components/car-data';
 import { prepareCarPath, readCarPathProgress } from '../prepared-car-path';
-import { directionOfRoadEdge, getRoadEdgeLength, positionOnRoadEdge } from '../utils/vehicle-route-geometry';
+import {
+  directionOfRoadEdge,
+  getRoadEdgeLength,
+  positionOnRoadEdge,
+} from '../utils/vehicle-route-geometry';
 
 const CAR_HALF_LENGTH = 0.8;
 const CAR_TURN_ENTRY_DISTANCE = 1.8;

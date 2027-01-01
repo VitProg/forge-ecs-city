@@ -6,7 +6,10 @@ import { Position } from '@forge-ecs/movement';
 import { advancePath, followPath, PathFollowing, preparePath } from '@forge-ecs/path-following';
 import type { PathSection, PreparedPath } from '@forge-ecs/path-following';
 import { BusData } from '../components/bus-data';
-import { getPolylineLength, getRemainingPolylinePoints } from '../../traffic/utils/vehicle-route-geometry';
+import {
+  getPolylineLength,
+  getRemainingPolylinePoints,
+} from '../../traffic/utils/vehicle-route-geometry';
 
 const BUS_HALF_LENGTH = 1.1;
 const CROSSWALK_STOP_MARGIN = 0.35;

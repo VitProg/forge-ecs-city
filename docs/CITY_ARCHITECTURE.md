@@ -10,18 +10,18 @@ The current manifest pins Core 0.5.3, Movement 0.1.0, Path Following 0.1.1, Spat
 
 ## Feature-first source map
 
-| Area | Source boundary | Responsibility |
-| --- | --- | --- |
-| Map | [`src/features/city-map/`](../src/features/city-map/) | Map data, map components, static owners, stop references, and map setup |
-| Generation | [`src/features/generation/`](../src/features/generation/) | Seeded choices, build progress, and frame-budgeted generation |
-| Movement | [`src/features/movement/`](../src/features/movement/) | Registration and ordering for shared movement components and systems |
-| Pedestrians | [`src/features/pedestrians/`](../src/features/pedestrians/) | Resident data, movement, route and travel choices, queues, crowd/spatial synchronization, and recovery |
-| Traffic | [`src/features/traffic/`](../src/features/traffic/) | Car data, route planning, lane and junction policies, crosswalk clearance, and traffic systems |
-| Transit | [`src/features/transit/`](../src/features/transit/) | Bus data, route geometry, passenger relations, stop processing, and bus systems |
-| Presentation | [`src/features/presentation/`](../src/features/presentation/) | ECS-backed Pixi views, static presentation, selection visuals, and renderer-facing state |
-| DevTools | [`src/features/devtools/`](../src/features/devtools/) | Attachment to the active ECS world and renderer service registration |
-| Runtime assembly | [`src/simulation/runtime/create-city-runtime.ts`](../src/simulation/runtime/create-city-runtime.ts) | Creates the actual world, builds feature dependencies, and runs resident, bus, and car setup generators |
-| Projection API | [`src/simulation/projections/city-render-projections.ts`](../src/simulation/projections/city-render-projections.ts) | Render-frame, stop, selection, and pickable-actor projections |
+| Area             | Source boundary                                                                                                     | Responsibility                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Map              | [`src/features/city-map/`](../src/features/city-map/)                                                               | Map data, map components, static owners, stop references, and map setup                                 |
+| Generation       | [`src/features/generation/`](../src/features/generation/)                                                           | Seeded choices, build progress, and frame-budgeted generation                                           |
+| Movement         | [`src/features/movement/`](../src/features/movement/)                                                               | Registration and ordering for shared movement components and systems                                    |
+| Pedestrians      | [`src/features/pedestrians/`](../src/features/pedestrians/)                                                         | Resident data, movement, route and travel choices, queues, crowd/spatial synchronization, and recovery  |
+| Traffic          | [`src/features/traffic/`](../src/features/traffic/)                                                                 | Car data, route planning, lane and junction policies, crosswalk clearance, and traffic systems          |
+| Transit          | [`src/features/transit/`](../src/features/transit/)                                                                 | Bus data, route geometry, passenger relations, stop processing, and bus systems                         |
+| Presentation     | [`src/features/presentation/`](../src/features/presentation/)                                                       | ECS-backed Pixi views, static presentation, selection visuals, and renderer-facing state                |
+| DevTools         | [`src/features/devtools/`](../src/features/devtools/)                                                               | Attachment to the active ECS world and renderer service registration                                    |
+| Runtime assembly | [`src/simulation/runtime/create-city-runtime.ts`](../src/simulation/runtime/create-city-runtime.ts)                 | Creates the actual world, builds feature dependencies, and runs resident, bus, and car setup generators |
+| Projection API   | [`src/simulation/projections/city-render-projections.ts`](../src/simulation/projections/city-render-projections.ts) | Render-frame, stop, selection, and pickable-actor projections                                           |
 
 [`src/simulation/city-simulation.ts`](../src/simulation/city-simulation.ts) is the narrow facade that coordinates generator and lifecycle calls. Domain behavior is owned by feature modules. `src/main.ts` owns browser controls and scene lifecycle.
 
