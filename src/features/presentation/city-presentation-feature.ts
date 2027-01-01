@@ -6,7 +6,7 @@ import {
   type EventReceiver,
   type FeatureDef,
 } from '@forge-ecs/core';
-import type { Container3D, Material3D, View3D } from '@pixi/3d';
+import type { Container3D, View3D } from '@pixi/3d';
 import type { Renderer } from 'pixi.js';
 import {
   createPixi3DFeature,
@@ -21,7 +21,6 @@ import {
   setPixi3DVisual,
 } from '@forge-ecs/pixi-3d';
 import type {
-  Pixi3DPose,
   Pixi3DSelectionClearRequestData,
   Pixi3DSelectionRequestData,
 } from '@forge-ecs/pixi-3d';
@@ -29,13 +28,8 @@ import { BusData } from '../transit/components/bus-data';
 import { ResidentData } from '../pedestrians/components/resident-data';
 import { ResidentTag } from '../pedestrians/tags/resident-tag';
 import { CarData } from '../traffic/components/car-data';
-import { Position, PreviousPosition, PreviousRotation, Rotation } from '@forge-ecs/movement';
-import { pedestrianBodyScale, pedestrianClothingColor } from '../../render/pedestrian-layout';
-import { carPaintColor } from '../../render/vehicle-layout';
-import { pedestrianRadius } from '../pedestrians/utils/pedestrian-crowd';
-import { PEDESTRIAN_RECOVERY_FADE_SECONDS } from '../pedestrians/recovery/pedestrian-recovery';
+import { Position, PreviousRotation, Rotation } from '@forge-ecs/movement';
 import { CityPresentationView } from './components/city-presentation-view';
-import type { CityPresentationViewData } from './components/city-presentation-view';
 import { createCityGroundVisualLayout } from '../city-map/ground-visual-layout';
 import { CityStaticVisual } from '../city-map/components/static-visual-data';
 import { CityStopVisual } from '../city-map/components/city-stop-visual';
@@ -59,20 +53,13 @@ import {
   restoreStaticSelectionTint,
 } from './static-selection-visuals';
 import {
-  createBusPrefab,
-  createCarPrefab,
   createCrosswalkPrefab,
   createGroundPrefab,
   createEntrancePrefab,
-  createHousePrefab,
-  createOfficePrefab,
   createParkPrefab,
   createRoadJunctionPrefab,
   createRoadSurfacePrefab,
-  createResidentPrefab,
   createShelterPrefab,
-  createStreetlightPrefab,
-  createTreePrefab,
 } from '../../render/prefabs';
 import type {
   CityActorPresentationKind,
@@ -82,9 +69,15 @@ import type {
 import type { CityStaticVisualData } from '../city-map/components/static-visual-data';
 import type { CityModelResources } from '../../render/prefabs';
 import type { CityMap } from '../../shared/contracts';
-
-const SELECTION_COLOR = 0x7bc7ad;
-const BUS_COLOR = 0xe6b95e;
+import {
+  createActorPresentationModel,
+  readActorPose,
+  syncActorAppearance,
+} from './actor-presentation-models';
+import {
+  createStaticPresentationModel,
+  syncStaticPresentationPose,
+} from './static-presentation-models';
 
 /** Current presentation selection, kept outside the ECS actor-to-model ownership path. */
 export interface CityPresentationSelection {
@@ -377,7 +370,7 @@ export function createCityPresentationFeature(
           remainingCreations -= 1;
         });
         ecs.query(all(Position, CityStaticVisual, CityPresentationView)).forEach((entity) => {
-          syncStaticPose(entity);
+          syncStaticPresentationPose(entity);
           markStaticRootReady(entity);
         });
         ecs.query(all(Position, CityStopVisual), none(CityPresentationView)).forEach((entity) => {
@@ -840,13 +833,13 @@ function syncEntity(
     }
     if (!entity.has(Pixi3DVisual)) {
       setPixi3DVisual(entity, (target, scope) => {
-        const model = createModel(target, kind, options);
+        const model = createActorPresentationModel(target, kind, options);
         const targetView = target.ref(CityPresentationView);
         targetView.model = model;
         targetView.bridgeOwned = true;
         model.prefab.root.eventMode = 'passive';
         scope.track(model.prefab.root, () => model.prefab.dispose());
-        syncAppearance(target, kind, model, options);
+        syncActorAppearance(target, kind, model, options);
         return model.prefab.root;
       });
     }
@@ -859,7 +852,7 @@ function syncEntity(
     return;
   }
 
-  syncAppearance(entity, kind, model, options);
+  syncActorAppearance(entity, kind, model, options);
 }
 
 function deletePresentationView(entity: Entity): void {
@@ -914,7 +907,7 @@ function syncStaticEntity(
   }
 
   if (!view.model) {
-    const model = createStaticModel(visual, options);
+    const model = createStaticPresentationModel(visual, options.resources);
 
     try {
       registerStaticModel(entity, model);
@@ -925,7 +918,7 @@ function syncStaticEntity(
     }
   }
 
-  syncStaticPose(entity);
+  syncStaticPresentationPose(entity);
 }
 
 function syncStopEntity(
@@ -986,7 +979,6 @@ function syncStopPose(
     outline.visible = isSelected;
   }
 }
-
 function syncStaticSelectionVisuals(entity: Entity, options: CityPresentationFeatureOptions): void {
   const view = entity.ref(CityPresentationView);
   const model = view.model;
@@ -1015,217 +1007,4 @@ function syncStaticSelectionVisuals(entity: Entity, options: CityPresentationFea
     restoreStaticSelectionTint(view.selectionTintMaterials);
     view.selectionTintMaterials = undefined;
   }
-}
-
-function createStaticModel(
-  visual: CityStaticVisualData,
-  options: CityPresentationFeatureOptions,
-): CityPresentationModel {
-  if (visual.kind === 'tree') {
-    return { kind: 'tree', prefab: createTreePrefab(options.resources, visual.scale) };
-  }
-
-  if (visual.kind === 'office') {
-    return {
-      kind: 'office',
-      prefab: createOfficePrefab(options.resources, {
-        role: visual.role,
-        width: visual.width,
-        depth: visual.depth,
-        height: visual.height,
-        wallColor: visual.wallColor,
-      }),
-    };
-  }
-
-  if (visual.kind === 'streetlight') {
-    return { kind: 'streetlight', prefab: createStreetlightPrefab(options.resources) };
-  }
-
-  const door =
-    visual.doorX !== undefined && visual.doorZ !== undefined
-      ? {
-          x: visual.doorX,
-          z: visual.doorZ,
-          rotationY: visual.doorRotationY ?? 0,
-        }
-      : undefined;
-
-  return {
-    kind: 'house',
-    prefab: createHousePrefab(options.resources, {
-      width: visual.width,
-      depth: visual.depth,
-      height: visual.height,
-      wallColor: visual.wallColor,
-      ...(door ? { door } : {}),
-    }),
-  };
-}
-
-function syncStaticPose(entity: Entity): void {
-  const model = entity.tryGet(CityPresentationView)?.model;
-
-  if (
-    !model ||
-    (model.kind !== 'house' &&
-      model.kind !== 'office' &&
-      model.kind !== 'tree' &&
-      model.kind !== 'streetlight')
-  ) {
-    return;
-  }
-
-  const position = entity.read(Position);
-  const visual = entity.read(CityStaticVisual);
-  model.prefab.root.position.set(position.x, 0, position.y);
-  model.prefab.root.rotation.y =
-    visual.kind === 'house' || visual.kind === 'office' || visual.kind === 'streetlight'
-      ? visual.rotationY
-      : 0;
-  model.prefab.root.visible = true;
-}
-
-function createModel(
-  entity: Entity,
-  kind: CityActorPresentationKind,
-  options: CityPresentationFeatureOptions,
-): CityPresentationModel {
-  const seed = options.getSeed();
-
-  if (kind === 'resident') {
-    const radius = pedestrianRadius(seed, entity.id);
-
-    return {
-      kind,
-      prefab: createResidentPrefab(options.resources, {
-        seed,
-        entityId: entity.id,
-        bodyScale: pedestrianBodyScale(radius),
-      }),
-    };
-  }
-
-  return {
-    kind,
-    prefab:
-      kind === 'bus'
-        ? createBusPrefab(options.resources)
-        : createCarPrefab(options.resources, { seed: entity.id }),
-  };
-}
-
-function readActorPose(entity: Entity, previous = false): Pixi3DPose | undefined {
-  const position = entity.tryGet(previous ? PreviousPosition : Position);
-  if (!position) {
-    return undefined;
-  }
-
-  if (entity.has(ResidentTag)) {
-    const resident = entity.tryGet(ResidentData);
-    if (!resident) {
-      return undefined;
-    }
-    return {
-      x: position.x,
-      y: position.y,
-      height: 0,
-      yaw: previous ? resident.previousRotationY : resident.rotationY,
-    };
-  }
-
-  const rotation = entity.tryGet(previous ? PreviousRotation : Rotation);
-  if (!rotation) {
-    return undefined;
-  }
-  return { x: position.x, y: position.y, height: 0, yaw: -rotation.angle };
-}
-
-function syncAppearance(
-  entity: Entity,
-  kind: CityActorPresentationKind,
-  model: CityPresentationModel,
-  options: CityPresentationFeatureOptions,
-): void {
-  const view = entity.ref(CityPresentationView);
-  if (kind === 'resident' && model.kind === 'resident') {
-    syncResidentFadeAlpha(
-      view,
-      model,
-      Math.max(
-        0,
-        Math.min(
-          1,
-          entity.read(ResidentData).recoveryFadeRemaining / PEDESTRIAN_RECOVERY_FADE_SECONDS,
-        ),
-      ),
-    );
-  }
-  const selection = options.getSelection();
-  const selected = selection?.kind === kind && selection.id === entity.id;
-  const seed = options.getSeed();
-  const bodyColor = selected
-    ? SELECTION_COLOR
-    : kind === 'resident'
-      ? pedestrianClothingColor(seed, entity.id)
-      : kind === 'bus'
-        ? BUS_COLOR
-        : carPaintColor(entity.id);
-  if (view.appliedBodyColor === bodyColor) {
-    return;
-  }
-
-  const bodyMaterial: Material3D = options.resources.material({ color: bodyColor });
-
-  if (kind === 'resident' && model.kind === 'resident') {
-    model.prefab.parts.body.material = bodyMaterial;
-  } else if ((kind === 'car' || kind === 'bus') && (model.kind === 'car' || model.kind === 'bus')) {
-    for (const panel of model.prefab.parts.bodyPanels) {
-      panel.material = bodyMaterial;
-    }
-  }
-  view.appliedBodyColor = bodyColor;
-}
-
-/** Applies fade opacity with owner-local blended materials, leaving shared materials untouched. */
-function syncResidentFadeAlpha(
-  view: CityPresentationViewData,
-  model: Extract<CityPresentationModel, { readonly kind: 'resident' }>,
-  alpha: number,
-): void {
-  const fadeMaterials = view.residentFadeMaterials;
-  if (alpha >= 1) {
-    if (fadeMaterials) {
-      fadeMaterials.meshes.forEach((mesh, index) => {
-        const material = fadeMaterials.originals[index];
-        if (material) {
-          mesh.material = material;
-        }
-      });
-      fadeMaterials.copies.forEach((material) => material.destroy());
-      view.residentFadeMaterials = undefined;
-    }
-    return;
-  }
-
-  if (!fadeMaterials) {
-    const meshes = [model.prefab.parts.body, model.prefab.parts.head, ...model.prefab.parts.legs];
-    const originals = meshes.map((mesh) => mesh.material);
-    const copies = originals.map((material) => material.clone({ alphaMode: 'blend' }));
-    meshes.forEach((mesh, index) => {
-      const material = copies[index];
-      if (material) {
-        mesh.material = material;
-      }
-    });
-    view.residentFadeMaterials = { meshes, originals, copies };
-    for (const material of copies) {
-      material.alpha = alpha;
-    }
-    return;
-  }
-
-  fadeMaterials.copies.forEach((material) => {
-    material.alpha = alpha;
-  });
 }
