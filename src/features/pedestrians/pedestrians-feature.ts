@@ -30,6 +30,7 @@ export function createPedestriansFeature(options: PedestriansFeatureOptions) {
           { getContext: () => SimulationContext; map: CityMap },
           SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
         >({
+          name: 'Resident wait watchdog',
           createContext() {
             return { getContext: options.getContext, map: options.map };
           },
@@ -49,6 +50,7 @@ export function createPedestriansFeature(options: PedestriansFeatureOptions) {
           { getContext: () => SimulationContext; map: CityMap },
           SystemDefinition<{ getContext: () => SimulationContext; map: CityMap }>
         >({
+          name: 'Move residents',
           createContext() {
             return { getContext: options.getContext, map: options.map };
           },
@@ -63,6 +65,7 @@ export function createPedestriansFeature(options: PedestriansFeatureOptions) {
           { getContext: () => SimulationContext },
           SystemDefinition<{ getContext: () => SimulationContext }>
         >({
+          name: 'Sync pedestrian spatial index',
           createContext() {
             return { getContext: options.getContext };
           },

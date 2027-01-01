@@ -36,3 +36,7 @@ Selection diagnostics and stop details are derived from the live ECS world. The 
 The fixed map algorithm remains a 1,008-line generator in `src/features/city-map/setup/fixed-city-map.ts`. Its move under the City Map feature is a relocation, not a decomposition. `src/features/presentation/city-presentation-feature.ts` remains 1,231 lines and `src/simulation/projections/city-render-projections.ts` is 588 lines. These larger files still need their own bounded architecture review. The source is feature-first, but that does not mean every file is small or that the whole repository worktree is clean.
 
 City-specific traffic and transit policies remain in their respective features. Shared route and movement packages provide reusable algorithms. The render-frame API remains because it is still used by the browser UI and headless consumers, with a sparse runtime option for the browser path.
+
+## DevTools auto-discovery
+
+City connects its live World through `attachDevtools(world, overrides)` from `@forge-ecs/devtools-pixi`. Overrides only supply the world label, Core observation, and entity labels. Descriptors, events, resources, state, and systems are discovered from the Core catalog; there are no parallel City registration lists. City update-system names are declared alongside their implementations, and execution order comes from actual ECS registrations. Pixi rendering providers remain discovered through world resources, including in production/embed. World replacement disposes the previous connection; reset keeps the active connection.

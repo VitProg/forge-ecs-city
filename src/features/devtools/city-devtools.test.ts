@@ -2,7 +2,10 @@ import { component, createWorld } from '@forge-ecs/core';
 import { Container3D } from '@pixi/3d';
 import { discoverPixiProviders } from '@forge-ecs/devtools-pixi';
 import { createPixi3DFeature, Pixi3DRenderContexts } from '@forge-ecs/pixi-3d';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as pixiDevtools from '@forge-ecs/devtools-pixi';
+
+vi.mock('@forge-ecs/devtools-pixi', { spy: true });
 import { createCityDevtoolsHost } from './city-devtools';
 
 function createWorldWithPixiContext() {
@@ -23,6 +26,47 @@ function createWorldWithPixiContext() {
 }
 
 describe('City DevTools host', () => {
+  it('uses the live catalog without manual lists and discovers late definitions', () => {
+    const world = createWorld();
+    const Before = component(() => ({ value: 0 }), { name: 'Before connection' });
+    world.types.component(Before);
+    world.systems.addUpdate({ name: 'Catalog test system', update() {} }, 37);
+    world.initialize();
+    const attach = vi.mocked(pixiDevtools.attachDevtools);
+    const host = createCityDevtoolsHost(world);
+    try {
+      const connection = attach.mock.results[0]!.value;
+      expect(attach.mock.calls[0]![0]).toBe(world);
+      expect(Object.keys((attach.mock.calls[0] as unknown as [unknown, object])[1])).toEqual([
+        'label',
+        'observeCore',
+        'entityLabel',
+      ]);
+      const request = (op: string) => {
+        const response = connection.request({ v: 1, id: op, op, worldId: host.worldId() });
+        expect(response.ok).toBe(true);
+        return JSON.stringify(response.data);
+      };
+      expect(request('listDescriptors')).toContain('Before connection');
+      const Late = component(() => ({ value: 1 }), { name: 'After connection' });
+      world.types.component(Late);
+      expect(request('listDescriptors')).toContain('After connection');
+      const response = connection.request({
+        v: 1,
+        id: 'systems',
+        op: 'listSystems',
+        worldId: host.worldId(),
+      });
+      expect(response.ok).toBe(true);
+      const systems = response.data.items;
+      expect(systems).toHaveLength(1);
+      expect(systems[0]).toMatchObject({ label: 'Catalog test system', order: 37 });
+    } finally {
+      host.dispose();
+      world.dispose();
+      attach.mockRestore();
+    }
+  });
   it('discovers rendering contexts and safely replaces, clears, and disposes worlds', () => {
     const first = createWorldWithPixiContext();
     const second = createWorldWithPixiContext();

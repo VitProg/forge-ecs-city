@@ -32,6 +32,7 @@ export function createTransitFeature(options: TransitFeatureOptions) {
             policy: BusMovementPolicy;
           }>
         >({
+          name: 'Move buses',
           createContext() {
             return {
               getContext: options.getContext,
@@ -51,6 +52,7 @@ export function createTransitFeature(options: TransitFeatureOptions) {
           { getContext: () => SimulationContext },
           SystemDefinition<{ getContext: () => SimulationContext }>
         >({
+          name: 'Sync bus passengers',
           createContext() {
             return { getContext: options.getContext };
           },
@@ -71,6 +73,7 @@ export function createTransitFeature(options: TransitFeatureOptions) {
             policy: BusStopPolicy;
           }>
         >({
+          name: 'Process bus stops',
           createContext() {
             return {
               getContext: options.getContext,

@@ -37,6 +37,7 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
           { getContext: () => SimulationContext },
           SystemDefinition<{ getContext: () => SimulationContext }>
         >({
+          name: 'Refresh crossing occupancy',
           createContext() {
             return { getContext: options.getContext };
           },
@@ -55,6 +56,7 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
             policy: JunctionTrafficPolicy;
           }>
         >({
+          name: 'Resolve junction traffic',
           createContext() {
             return {
               getContext: options.getContext,
@@ -78,6 +80,7 @@ export function createTrafficFeature(options: TrafficFeatureOptions) {
             policy: CarMovementPolicy;
           }>
         >({
+          name: 'Move cars',
           createContext() {
             return {
               getContext: options.getContext,

@@ -71,6 +71,7 @@ export function createSimulationLifecycleFeature(options: SimulationLifecycleFea
           { getContext: () => SimulationContext },
           SystemDefinition<{ getContext: () => SimulationContext }>
         >({
+          name: 'Advance simulation clock',
           createContext() {
             return { getContext: options.getContext };
           },
@@ -95,6 +96,7 @@ export function createSimulationLifecycleFeature(options: SimulationLifecycleFea
             vehicleWatchdogPolicy: VehicleWaitWatchdogPolicy;
           }>
         >({
+          name: 'Update wait watchdogs',
           createContext() {
             return {
               getContext: options.getContext,
