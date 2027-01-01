@@ -189,35 +189,35 @@ importers:
   .:
     dependencies:
       '@forge-ecs/core':
-        specifier: 0.5.3
-        version: 0.5.3
+        specifier: 0.5.4
+        version: 0.5.4
       '@forge-ecs/crowd':
         specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.3)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.3))(@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.3))
+        version: 0.1.0(@forge-ecs/core@0.5.4)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.4))(@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.4))
       '@forge-ecs/devtools':
-        specifier: 0.1.3
-        version: 0.1.3(@forge-ecs/core@0.5.3)
+        specifier: 0.2.0
+        version: 0.2.0(@forge-ecs/core@0.5.4)
       '@forge-ecs/devtools-pixi':
-        specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.3)(@forge-ecs/pixi-3d@0.2.1(@forge-ecs/core@0.5.3)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0))(@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0))(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
+        specifier: 0.2.0
+        version: 0.2.0(@forge-ecs/core@0.5.4)(@forge-ecs/pixi-3d@0.2.2(@forge-ecs/core@0.5.4)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0))(@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0))(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
       '@forge-ecs/movement':
         specifier: 0.1.0
-        version: 0.1.0(@forge-ecs/core@0.5.3)
+        version: 0.1.0(@forge-ecs/core@0.5.4)
       '@forge-ecs/path-following':
         specifier: 0.1.1
-        version: 0.1.1(@forge-ecs/core@0.5.3)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.3))
+        version: 0.1.1(@forge-ecs/core@0.5.4)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.4))
       '@forge-ecs/pixi':
         specifier: 0.2.1
-        version: 0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0)
+        version: 0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0)
       '@forge-ecs/pixi-3d':
-        specifier: 0.2.1
-        version: 0.2.1(@forge-ecs/core@0.5.3)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
+        specifier: 0.2.2
+        version: 0.2.2(@forge-ecs/core@0.5.4)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
       '@forge-ecs/spatial':
         specifier: 0.2.0
-        version: 0.2.0(@forge-ecs/core@0.5.3)
+        version: 0.2.0(@forge-ecs/core@0.5.4)
       '@forge-ecs/utility-ai':
         specifier: 0.2.0
-        version: 0.2.0(@forge-ecs/core@0.5.3)
+        version: 0.2.0(@forge-ecs/core@0.5.4)
       '@pixi/3d':
         specifier: 0.2.1
         version: 0.2.1(pixi.js@8.24.0)
@@ -300,8 +300,8 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@forge-ecs/core@0.5.3':
-    resolution: {integrity: sha512-Aw9uNyWqIDJtnVPhXqy0hRjWt0kihcOtk0vUYdPTTTSCwycH/H+2RvQ5Ns1kKU5V4RX9hcrD2ZIWnVvAe2U/wQ==}
+  '@forge-ecs/core@0.5.4':
+    resolution: {integrity: sha512-IHDdZNIMf8Apd2+ERtfA8d/YyNgOijzkwA/XwjhJbh8DC7/G9Ex1MimBcFrCvNvPtpoilaUEhmj8ZSU9JDU0XQ==}
     engines: {node: '>=22'}
 
   '@forge-ecs/crowd@0.1.0':
@@ -312,8 +312,8 @@ packages:
       '@forge-ecs/movement': ^0.1.0
       '@forge-ecs/spatial': ^0.2.0
 
-  '@forge-ecs/devtools-pixi@0.1.0':
-    resolution: {integrity: sha512-OCZJMuUs1rZud2rKroms/KwtSCsGR3jRiCV3T8Q+g+UDhpvMAoX4B5esz2PSBJ+1eiKIhpesOAbMfu5WXdTtYw==}
+  '@forge-ecs/devtools-pixi@0.2.0':
+    resolution: {integrity: sha512-XJKwQJ8mRaDaXQUW/do2PKEjkNncV2DCZS1/BZRk9pRgbpeCoD6jH7DIOUXrhYThcdXLV3p4W8uhUXW/Iw2kyA==}
     engines: {node: '>=22'}
     peerDependencies:
       '@forge-ecs/core': '>=0.5.3 <0.6.0'
@@ -331,8 +331,8 @@ packages:
       pixi.js:
         optional: true
 
-  '@forge-ecs/devtools@0.1.3':
-    resolution: {integrity: sha512-1MBoQ0hwHSOjt+P/I5qtFn4aYTEVlbbhClLjLm8N+QpW2Qh+fkkM5zxzlgqad19GF5zIbMb//MpFg9ZzHJXTJQ==}
+  '@forge-ecs/devtools@0.2.0':
+    resolution: {integrity: sha512-1XTfz2MGL6f++BpNnNGKzc/oUGqq5+vmb3cfL8xMTQuXqarvbfZ+aVLWwykUaym7Vub1WoD0VC8f0wuTjQYIyg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@forge-ecs/core': '>=0.5.0 <1.0.0'
@@ -350,8 +350,8 @@ packages:
       '@forge-ecs/core': ^0.5.0
       '@forge-ecs/movement': ^0.1.0
 
-  '@forge-ecs/pixi-3d@0.2.1':
-    resolution: {integrity: sha512-iASUMrjiu1rR37j1NW+COhN9TPO1GLKbiQKlUw8i4OmVIauoPKBbzEkBzL5i8BvJOwbMiiZcQtNL2fOJLiGfOA==}
+  '@forge-ecs/pixi-3d@0.2.2':
+    resolution: {integrity: sha512-/tCgBOecAU6YAHfH+jDOh91emZF25UJRgJm5Q77lKKVdNa/FmUNJrNCNo+cnVmuJbgxa5CW+olqfJlzwhKtjXA==}
     engines: {node: '>=22'}
     peerDependencies:
       '@forge-ecs/core': ^0.5.0
@@ -1392,56 +1392,56 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@forge-ecs/core@0.5.3': {}
+  '@forge-ecs/core@0.5.4': {}
 
-  '@forge-ecs/crowd@0.1.0(@forge-ecs/core@0.5.3)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.3))(@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.3))':
+  '@forge-ecs/crowd@0.1.0(@forge-ecs/core@0.5.4)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.4))(@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.4))':
     dependencies:
-      '@forge-ecs/core': 0.5.3
-      '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.3)
-      '@forge-ecs/spatial': 0.2.0(@forge-ecs/core@0.5.3)
+      '@forge-ecs/core': 0.5.4
+      '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.4)
+      '@forge-ecs/spatial': 0.2.0(@forge-ecs/core@0.5.4)
 
-  '@forge-ecs/devtools-pixi@0.1.0(@forge-ecs/core@0.5.3)(@forge-ecs/pixi-3d@0.2.1(@forge-ecs/core@0.5.3)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0))(@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0))(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)':
+  '@forge-ecs/devtools-pixi@0.2.0(@forge-ecs/core@0.5.4)(@forge-ecs/pixi-3d@0.2.2(@forge-ecs/core@0.5.4)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0))(@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0))(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
-      '@forge-ecs/devtools': 0.1.3(@forge-ecs/core@0.5.3)
+      '@forge-ecs/core': 0.5.4
+      '@forge-ecs/devtools': 0.2.0(@forge-ecs/core@0.5.4)
     optionalDependencies:
-      '@forge-ecs/pixi': 0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0)
-      '@forge-ecs/pixi-3d': 0.2.1(@forge-ecs/core@0.5.3)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
+      '@forge-ecs/pixi': 0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0)
+      '@forge-ecs/pixi-3d': 0.2.2(@forge-ecs/core@0.5.4)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)
       '@pixi/3d': 0.2.1(pixi.js@8.24.0)
       pixi.js: 8.24.0
 
-  '@forge-ecs/devtools@0.1.3(@forge-ecs/core@0.5.3)':
+  '@forge-ecs/devtools@0.2.0(@forge-ecs/core@0.5.4)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
+      '@forge-ecs/core': 0.5.4
 
-  '@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.3)':
+  '@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.4)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
+      '@forge-ecs/core': 0.5.4
 
-  '@forge-ecs/path-following@0.1.1(@forge-ecs/core@0.5.3)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.3))':
+  '@forge-ecs/path-following@0.1.1(@forge-ecs/core@0.5.4)(@forge-ecs/movement@0.1.0(@forge-ecs/core@0.5.4))':
     dependencies:
-      '@forge-ecs/core': 0.5.3
-      '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.3)
+      '@forge-ecs/core': 0.5.4
+      '@forge-ecs/movement': 0.1.0(@forge-ecs/core@0.5.4)
 
-  '@forge-ecs/pixi-3d@0.2.1(@forge-ecs/core@0.5.3)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)':
+  '@forge-ecs/pixi-3d@0.2.2(@forge-ecs/core@0.5.4)(@pixi/3d@0.2.1(pixi.js@8.24.0))(pixi.js@8.24.0)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
-      '@forge-ecs/pixi': 0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0)
+      '@forge-ecs/core': 0.5.4
+      '@forge-ecs/pixi': 0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0)
       '@pixi/3d': 0.2.1(pixi.js@8.24.0)
       pixi.js: 8.24.0
 
-  '@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.3)(pixi.js@8.24.0)':
+  '@forge-ecs/pixi@0.2.1(@forge-ecs/core@0.5.4)(pixi.js@8.24.0)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
+      '@forge-ecs/core': 0.5.4
       pixi.js: 8.24.0
 
-  '@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.3)':
+  '@forge-ecs/spatial@0.2.0(@forge-ecs/core@0.5.4)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
+      '@forge-ecs/core': 0.5.4
 
-  '@forge-ecs/utility-ai@0.2.0(@forge-ecs/core@0.5.3)':
+  '@forge-ecs/utility-ai@0.2.0(@forge-ecs/core@0.5.4)':
     dependencies:
-      '@forge-ecs/core': 0.5.3
+      '@forge-ecs/core': 0.5.4
 
   '@humanfs/core@0.19.2':
     dependencies:
