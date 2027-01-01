@@ -40,7 +40,6 @@ describe('City DevTools host', () => {
       expect(Object.keys((attach.mock.calls[0] as unknown as [unknown, object])[1])).toEqual([
         'label',
         'observeCore',
-        'entityLabel',
       ]);
       const request = (op: string) => {
         const response = connection.request({ v: 1, id: op, op, worldId: host.worldId() });

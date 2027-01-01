@@ -1,11 +1,5 @@
-import type { Entity, World } from '@forge-ecs/core';
+import type { World } from '@forge-ecs/core';
 import { attachDevtools, type PixiDevtoolsConnection } from '@forge-ecs/devtools-pixi';
-import { NodeData } from '../city-map/components/node-data';
-import { CityStaticVisual } from '../city-map/components/static-visual-data';
-import { CityStopVisual } from '../city-map/components/city-stop-visual';
-import { ResidentData } from '../pedestrians/components/resident-data';
-import { BusData } from '../transit/components/bus-data';
-import { CarData } from '../traffic/components/car-data';
 
 /** Owns one enabled bridge and safely swaps its live City world registration. */
 export interface CityDevtoolsHost {
@@ -39,7 +33,6 @@ export function createCityDevtoolsHost(initialWorld?: World): CityDevtoolsHost {
     const nextConnection = attachDevtools(world, {
       label: 'City simulation',
       observeCore: true,
-      entityLabel: labelCityEntity,
     });
     connection = nextConnection;
     currentWorld = world;
@@ -63,29 +56,4 @@ export function createCityDevtoolsHost(initialWorld?: World): CityDevtoolsHost {
       currentWorld = undefined;
     },
   };
-}
-
-function labelCityEntity(entity: Entity): string | undefined {
-  if (entity.has(CarData)) {
-    return `Car ${entity.id}`;
-  }
-  if (entity.has(BusData)) {
-    return `Bus ${entity.id}`;
-  }
-  if (entity.has(ResidentData)) {
-    const resident = entity.read(ResidentData);
-    return `Resident ${entity.id} (${resident.stage})`;
-  }
-  if (entity.has(NodeData)) {
-    return `Node ${entity.read(NodeData).key}`;
-  }
-  if (entity.has(CityStaticVisual)) {
-    const visual = entity.read(CityStaticVisual);
-    const sourceId = visual.kind === 'streetlight' ? visual.roadEdgeId : visual.blockId;
-    return `${visual.kind} ${sourceId || entity.id}`;
-  }
-  if (entity.has(CityStopVisual)) {
-    return `Stop ${entity.read(CityStopVisual).stopId}`;
-  }
-  return undefined;
 }
