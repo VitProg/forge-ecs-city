@@ -10,3 +10,13 @@ coverage/
 .env.*
 !.env.example
 .idea/
+
+# Private development notes belong only in the projects __local directory.
+/__local/
+/plans/
+/docs/ECS_PIXI_FINISH_PLAN.ru.md
+/docs/ECS_PIXI_PLAN.ru.md
+/docs/ECS_PIXI_PROGRESS.ru.md
+/docs/ECS_PIXI_TASKS.ru.md
+/docs/PLAN.ru.md
+/docs/REFACTOR_STOP_CHECKPOINT.ru.md
