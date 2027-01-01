@@ -1,4 +1,4 @@
-:root {
+.forge-city-demo {
   font-family: 'Segoe UI', sans-serif;
   color: #e8eee8;
   background: #101513;
@@ -13,49 +13,48 @@
   --panel: #18211e;
   --border: rgba(224, 239, 230, 0.1);
 }
-
-* {
+.forge-city-demo * {
   box-sizing: border-box;
 }
-body {
+.forge-city-demo {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
 }
-button,
-select {
+.forge-city-demo button,
+.forge-city-demo select {
   font: inherit;
 }
-button {
+.forge-city-demo button {
   cursor: pointer;
 }
-.app-frame {
+.forge-city-demo .app-frame {
   max-width: 1600px;
   margin: 0 auto;
   padding: 0 34px;
 }
-.app-frame--embedded {
+.forge-city-demo .app-frame--embedded {
   padding: 0 16px;
 }
-.app-frame--embedded .topbar,
-.app-frame--embedded .site-footer {
+.forge-city-demo .app-frame--embedded .topbar,
+.forge-city-demo .app-frame--embedded .site-footer {
   display: none;
 }
-.app-frame--embedded .city-layout {
+.forge-city-demo .app-frame--embedded .city-layout {
   padding-top: 12px;
 }
-.app-frame--embedded .viewport {
+.forge-city-demo .app-frame--embedded .viewport {
   height: min(65vh, 700px);
   min-height: min(340px, 42vh);
 }
-.topbar {
+.forge-city-demo .topbar {
   height: 74px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--border);
 }
-.brand {
+.forge-city-demo .brand {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -65,57 +64,57 @@ button {
     600 18px 'Segoe UI',
     sans-serif;
 }
-.brand-logo {
+.forge-city-demo .brand-logo {
   width: 31px;
   height: 31px;
   object-fit: contain;
 }
-.brand > span {
+.forge-city-demo .brand > span {
   color: var(--mint);
 }
-.topbar-note,
-.scene-hint,
-.site-footer {
+.forge-city-demo .topbar-note,
+.forge-city-demo .scene-hint,
+.forge-city-demo .site-footer {
   color: var(--muted);
   font-size: 12px;
 }
-.city-layout {
+.forge-city-demo .city-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 315px;
   gap: 22px;
   padding: 24px 0 18px;
 }
-.scene-card,
-.side-panel {
+.forge-city-demo .scene-card,
+.forge-city-demo .side-panel {
   min-width: 0;
 }
-.scene-head {
+.forge-city-demo .scene-head {
   min-height: 76px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
 }
-.eyebrow {
+.forge-city-demo .eyebrow {
   color: #91a399;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
 }
-h1 {
+.forge-city-demo h1 {
   margin: 8px 0 0;
   font:
     600 clamp(19px, 2.4vw, 29px) 'Segoe UI',
     sans-serif;
   letter-spacing: -0.035em;
 }
-.render-status {
+.forge-city-demo .render-status {
   margin-top: 6px;
   white-space: nowrap;
   color: var(--mint);
   font-size: 11px;
 }
-.viewport {
+.forge-city-demo .viewport {
   position: relative;
   height: min(72vh, 760px);
   min-height: 450px;
@@ -125,7 +124,7 @@ h1 {
   background: #d7e3d8;
   touch-action: none;
 }
-.render-fps {
+.forge-city-demo .render-fps {
   position: absolute;
   top: 10px;
   right: 12px;
@@ -139,53 +138,53 @@ h1 {
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.render-fps.render-profile {
+.forge-city-demo .render-fps.render-profile {
   max-width: min(96vw, 520px);
   white-space: pre-line;
   line-height: 1.4;
 }
-.viewport canvas {
+.forge-city-demo .viewport canvas {
   display: block;
   width: 100%;
   height: 100%;
   outline: none;
 }
-.scene-hint {
+.forge-city-demo .scene-hint {
   padding: 10px 2px 0;
 }
-.scene-bottom-row {
+.forge-city-demo .scene-bottom-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding-top: 12px;
 }
-.scene-bottom-row > .panel-block {
+.forge-city-demo .scene-bottom-row > .panel-block {
   min-width: 0;
 }
-.side-panel {
+.forge-city-demo .side-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.panel-block {
+.forge-city-demo .panel-block {
   padding: 17px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-.panel-title {
+.forge-city-demo .panel-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 13px;
 }
-.live-tag {
+.forge-city-demo .live-tag {
   color: var(--mint);
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-.live-tag i {
+.forge-city-demo .live-tag i {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -194,34 +193,34 @@ h1 {
   background: var(--mint);
   box-shadow: 0 0 8px var(--mint);
 }
-.control-row {
+.forge-city-demo .control-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 7px;
 }
-.button-primary,
-.button-secondary {
+.forge-city-demo .button-primary,
+.forge-city-demo .button-secondary {
   min-height: 37px;
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 12px;
   font-weight: 600;
 }
-.button-primary {
+.forge-city-demo .button-primary {
   background: var(--mint);
   color: #102019;
 }
-.button-secondary {
+.forge-city-demo .button-secondary {
   background: #222d29;
   color: #e4eee7;
 }
-.field-label {
+.forge-city-demo .field-label {
   display: block;
   margin: 15px 0 7px;
   color: var(--muted);
   font-size: 11px;
 }
-.select-control {
+.forge-city-demo .select-control {
   width: 100%;
   padding: 9px 10px;
   border: 1px solid var(--border);
@@ -230,18 +229,18 @@ h1 {
   color: #e5eee8;
   font-size: 12px;
 }
-.config-grid {
+.forge-city-demo .config-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 7px;
   margin-top: 9px;
 }
-.config-grid label {
+.forge-city-demo .config-grid label {
   color: var(--muted);
   font-size: 10px;
 }
-.config-grid input,
-.config-grid select {
+.forge-city-demo .config-grid input,
+.forge-city-demo .config-grid select {
   width: 100%;
   margin-top: 5px;
   padding: 7px 8px;
@@ -251,57 +250,57 @@ h1 {
   color: #e5eee8;
   font: inherit;
 }
-.apply-config {
+.forge-city-demo .apply-config {
   width: 100%;
   margin-top: 8px;
 }
-.generation-panel {
+.forge-city-demo .generation-panel {
   display: grid;
   gap: 7px;
   margin-top: 10px;
 }
-.generation-panel[hidden] {
+.forge-city-demo .generation-panel[hidden] {
   display: none;
 }
-.generation-status {
+.forge-city-demo .generation-status {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.generation-panel progress {
+.forge-city-demo .generation-panel progress {
   width: 100%;
   height: 7px;
   accent-color: var(--mint);
 }
-.stats-grid {
+.forge-city-demo .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 9px;
 }
-.stats-grid > div {
+.forge-city-demo .stats-grid > div {
   padding: 9px 10px;
   border-radius: 6px;
   background: #202b27;
 }
-.stats-grid strong,
-.stats-grid span {
+.forge-city-demo .stats-grid strong,
+.forge-city-demo .stats-grid span {
   display: block;
 }
-.stats-grid strong {
+.forge-city-demo .stats-grid strong {
   font:
     600 20px 'Segoe UI',
     sans-serif;
   color: var(--mint);
 }
-.stats-grid span {
+.forge-city-demo .stats-grid span {
   margin-top: 2px;
   color: var(--muted);
   font-size: 10px;
 }
-.inspector-block {
+.forge-city-demo .inspector-block {
   flex: 1;
 }
-.inspector-close {
+.forge-city-demo .inspector-close {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -312,25 +311,25 @@ h1 {
   font: inherit;
   line-height: 1;
 }
-.inspector-close:hover {
+.forge-city-demo .inspector-close:hover {
   color: var(--mint);
 }
-.inspector-name {
+.forge-city-demo .inspector-name {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin: 14px 0 7px;
   font-size: 12px;
 }
-.inspector-name span {
+.forge-city-demo .inspector-name span {
   color: var(--mint);
   font-size: 10px;
   text-transform: uppercase;
 }
-dl {
+.forge-city-demo dl {
   margin: 0;
 }
-dl > div {
+.forge-city-demo dl > div {
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -338,34 +337,34 @@ dl > div {
   border-top: 1px solid var(--border);
   font-size: 10px;
 }
-dt {
+.forge-city-demo dt {
   color: var(--muted);
 }
-dd {
+.forge-city-demo dd {
   margin: 0;
   max-width: 60%;
   overflow-wrap: anywhere;
   text-align: right;
 }
-.inspector-stop-buses dd {
+.forge-city-demo .inspector-stop-buses dd {
   display: flex;
   flex-direction: column;
   gap: 4px;
   max-width: 70%;
   text-align: right;
 }
-.panel-footnote {
+.forge-city-demo .panel-footnote {
   margin: 0;
   color: var(--muted);
   font-size: 10px;
   line-height: 1.5;
 }
-.stop-list {
+.forge-city-demo .stop-list {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
-.stop-chip {
+.forge-city-demo .stop-chip {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -377,11 +376,11 @@ dd {
   text-align: left;
   font-size: 10px;
 }
-.stop-chip span {
+.forge-city-demo .stop-chip span {
   color: var(--muted);
   font-size: 9px;
 }
-.site-footer {
+.forge-city-demo .site-footer {
   display: flex;
   justify-content: space-between;
   padding: 15px 0 23px;
@@ -389,90 +388,113 @@ dd {
   font-size: 9px;
   letter-spacing: 0.07em;
 }
-.site-footer > span:first-child {
+.forge-city-demo .site-footer > span:first-child {
   color: #e7eee8;
   font-weight: 700;
 }
-.site-footer > span:first-child span {
+.forge-city-demo .site-footer > span:first-child span {
   color: var(--mint);
 }
-.render-error {
+.forge-city-demo .render-error {
   padding: 28px;
   color: #41251b;
   font-size: 13px;
 }
-.empty-state {
+.forge-city-demo .empty-state {
   color: var(--muted);
   font-size: 11px;
 }
 
 @media (max-width: 980px) {
-  .app-frame {
+  .forge-city-demo .app-frame {
     padding: 0 20px;
   }
-  .city-layout {
+  .forge-city-demo .city-layout {
     grid-template-columns: minmax(0, 1fr) 280px;
     gap: 14px;
   }
-  .viewport {
+  .forge-city-demo .viewport {
     height: min(70vh, 700px);
     min-height: 390px;
   }
 }
 
 @media (max-width: 720px) {
-  .app-frame {
+  .forge-city-demo .app-frame {
     padding: 0 12px;
   }
-  .topbar {
+  .forge-city-demo .topbar {
     height: 58px;
   }
-  .topbar-note {
+  .forge-city-demo .topbar-note {
     font-size: 10px;
   }
-  .city-layout {
+  .forge-city-demo .city-layout {
     display: flex;
     flex-direction: column;
     padding-top: 16px;
   }
-  .scene-head {
+  .forge-city-demo .scene-head {
     min-height: 68px;
   }
-  .scene-bottom-row {
+  .forge-city-demo .scene-bottom-row {
     grid-template-columns: 1fr;
   }
-  .viewport {
+  .forge-city-demo .viewport {
     height: min(59vh, 590px);
     min-height: 340px;
     border-radius: 9px;
   }
-  .side-panel {
+  .forge-city-demo .side-panel {
     display: grid;
     grid-template-columns: 1fr 1fr;
     align-items: start;
   }
-  .panel-block {
+  .forge-city-demo .panel-block {
     padding: 13px;
   }
-  .inspector-block {
+  .forge-city-demo .inspector-block {
     grid-column: 1 / -1;
   }
-  .panel-footnote,
-  .stop-list {
+  .forge-city-demo .panel-footnote,
+  .forge-city-demo .stop-list {
     grid-column: 1 / -1;
   }
 }
 
 @media (max-width: 420px) {
-  .render-status {
+  .forge-city-demo .render-status {
     max-width: 95px;
     white-space: normal;
     text-align: right;
   }
-  .side-panel {
+  .forge-city-demo .side-panel {
     display: flex;
   }
-  .viewport {
+  .forge-city-demo .viewport {
     min-height: 310px;
   }
+}
+
+.forge-city-demo:has(.app-frame--embedded) {
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+}
+.forge-city-demo .app-frame--embedded {
+  padding: 0;
+}
+.forge-city-demo .app-frame--embedded .city-layout {
+  display: flex;
+  flex-direction: column;
+}
+.forge-city-demo .app-frame--embedded .side-panel {
+  width: 100%;
+}
+.forge-city-demo h1 {
+  border: 0;
+  padding: 0;
+}
+.forge-city-demo p {
+  margin: 0;
 }

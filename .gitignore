@@ -20,3 +20,5 @@ coverage/
 /docs/ECS_PIXI_TASKS.ru.md
 /docs/PLAN.ru.md
 /docs/REFACTOR_STOP_CHECKPOINT.ru.md
+
+/dist-native/

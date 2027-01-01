@@ -51,3 +51,6 @@ jobs:
           name: pages
           path: dist-pages
           if-no-files-found: error
+
+      - name: Build native scene
+        run: corepack pnpm build:native

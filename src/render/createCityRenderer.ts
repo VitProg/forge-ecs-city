@@ -27,9 +27,6 @@ import type { FrameProfileSnapshot } from './frame-profile';
 
 const SELECTION_COLOR = 0x7bc7ad;
 
-const BOX = new CubeGeometry();
-const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
-
 export interface SceneSelection {
   readonly kind: CityPresentationKind;
   readonly id: number;
@@ -81,6 +78,8 @@ export async function createCityRenderer(
     resizeTo: host,
     autoStart: false,
   });
+  const BOX = new CubeGeometry();
+  const TREE_CROWN = new SphereGeometry({ radius: 1, widthSegments: 8, heightSegments: 6 });
   const rendererName = app.renderer.name.toLowerCase();
   let shadowsEnabled = rendererName.includes('webgpu');
   host.appendChild(app.canvas);

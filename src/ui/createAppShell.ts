@@ -37,7 +37,7 @@ export function createAppShell(root: HTMLElement, options: AppShellOptions = {})
     <div class="app-frame${options.embedded ? ' app-frame--embedded' : ''}">
       <header class="topbar">
         <a class="brand" href="https://forge-ecs.dev/" aria-label="ForgeECS home">
-          <img class="brand-logo" src="${logoUrl}" alt="ForgeECS" />
+          ${options.embedded ? '' : `<img class="brand-logo" src="${logoUrl}" alt="ForgeECS" />`}
           <span>City</span>
         </a>
         <span class="topbar-note">A small city, one trip at a time</span>

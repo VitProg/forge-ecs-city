@@ -19,7 +19,8 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:native": "corepack pnpm typecheck && vite build --config vite.native.config.ts"
   },
   "dependencies": {
     "@forge-ecs/core": "0.5.4",
